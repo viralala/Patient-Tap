@@ -1,3 +1,4 @@
+import { site } from "@/lib/site";
 const NUMBERS: [string, string][] = [
   ["20 / 20", "unit tests passing"],
   ["AES-256-GCM", "seals the record"],
@@ -9,7 +10,7 @@ const NUMBERS: [string, string][] = [
   ["8", "decoder outputs"],
   ["115200", "serial baud"],
   ["13.56 MHz", "RC522 carrier"],
-  ["6", "authors"],
+  [String(site.team.length), "authors"],
   ["Pending", "device testing, see the paper"],
 ];
 

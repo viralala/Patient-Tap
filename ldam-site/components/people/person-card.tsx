@@ -14,11 +14,13 @@ export function PersonCard({
   dept,
   institute,
   index,
+  label = "Author",
 }: {
   name: string;
   dept: string;
   institute: string;
   index: number;
+  label?: string;
 }) {
   return (
     <div data-reveal style={{ "--d": index % 3 } as React.CSSProperties}>
@@ -27,7 +29,7 @@ export function PersonCard({
       >
         <p className="label flex justify-between text-bone/75">
           <span>{String(index + 1).padStart(2, "0")}</span>
-          <span>Author</span>
+          <span>{label}</span>
         </p>
         <p aria-hidden className="display mt-10 text-[clamp(5rem,9vw,7.5rem)]">
           {initials(name)}

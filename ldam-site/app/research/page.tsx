@@ -40,6 +40,9 @@ export default function ResearchPage() {
                 </li>
               ))}
             </ul>
+            <p className="mt-3 font-mono text-[13px] text-bone/80">
+              {site.guide.name} <span className="text-bone/45">/ Guide</span>
+            </p>
             <p className="label mt-6 text-bone/50">
               {site.institute} / {site.course} / {site.academicYear}
             </p>

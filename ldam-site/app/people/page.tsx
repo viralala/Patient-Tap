@@ -7,7 +7,7 @@ import { site } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "People",
-  description: `The six authors of ${site.name}, a ${site.course} project at ${site.institute}.`,
+  description: `The authors and guide of ${site.name}, a ${site.course} project at ${site.institute}.`,
 };
 
 const ABOUT: [string, string][] = [
@@ -23,11 +23,11 @@ export default function PeoplePage() {
       <main id="main" className="w-full max-w-full overflow-x-clip bg-canvas pt-16 text-bone">
         <div className="shell pb-24 pt-14 md:pt-24">
           <PageHeader label="People" title="Who made it">
-            Six students wrote the paper and built the project. The names below match the
-            author list in the paper.
+            Four students wrote the paper and built the project, with {site.guide.name} as
+            their guide. The names below match the paper.
           </PageHeader>
 
-          <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
+          <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:gap-5">
             {site.team.map((m, i) => (
               <PersonCard
                 key={m.name}
@@ -38,6 +38,21 @@ export default function PeoplePage() {
               />
             ))}
           </div>
+
+          <section className="mt-24 border-t border-bone/15 pt-12 md:mt-32">
+            <h2 data-reveal className="display text-[clamp(2.4rem,6vw,5rem)]">
+              Our guide
+            </h2>
+            <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:gap-5">
+              <PersonCard
+                name={site.guide.name}
+                dept={site.guide.dept}
+                institute={site.institute}
+                index={site.team.length}
+                label="Guide"
+              />
+            </div>
+          </section>
 
           <section className="mt-24 border-t border-bone/15 pt-12 md:mt-32">
             <h2 data-reveal className="display text-[clamp(2.4rem,6vw,5rem)]">

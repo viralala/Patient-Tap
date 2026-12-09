@@ -54,6 +54,8 @@ export function SiteFooter() {
                 </li>
               ))}
             </ul>
+            <p className="label mt-6 text-bone/45">Guide</p>
+            <p className="mt-2 text-[15px] text-bone/80">{site.guide.name}</p>
           </div>
         </div>
 

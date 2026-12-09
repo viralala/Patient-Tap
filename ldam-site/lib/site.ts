@@ -29,15 +29,16 @@ export const site = {
     github: "https://github.com/viralala/Patient-Tap",
   },
 
-  /** Authors, exactly as in the paper. Add a `role` to show it under a name. */
+  /** Authors, in the order of the paper (the guide is listed separately). */
   team: [
-    { name: "Viral Dhoka", dept: "Computer Engineering", role: "" },
     { name: "Tanaya Thorat", dept: "Computer Engineering", role: "" },
-    { name: "Samarth Dhage", dept: "Computer Engineering", role: "" },
-    { name: "Vyanktesh Yeole", dept: "Computer Engineering", role: "" },
-    { name: "Samruddhi Wankhede", dept: "Computer Engineering", role: "" },
-    { name: "Vedant Patil", dept: "Information Technology", role: "" },
+    { name: "Shreenath Utekar", dept: "Computer Engineering", role: "" },
+    { name: "Harshali Thakur", dept: "Computer Engineering", role: "" },
+    { name: "Viral Dhoka", dept: "Computer Engineering", role: "" },
   ],
+
+  /** Faculty guide of the project. */
+  guide: { name: "Rahul Rathod", dept: "Computer Engineering", role: "Guide" },
 
   updated: "2026-12-09",
 } as const;

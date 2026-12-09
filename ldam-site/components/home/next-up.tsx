@@ -4,7 +4,7 @@ const LINKS = [
   { href: "/hardware", label: "Hardware", note: "Connect the Uno and watch taps live." },
   { href: "/app", label: "App", note: "The demo web app for patients and responders." },
   { href: "/research", label: "Research", note: "The paper, its method and its numbers." },
-  { href: "/people", label: "People", note: "The six authors." },
+  { href: "/people", label: "People", note: "The authors and their guide." },
 ];
 
 export function NextUp() {
