@@ -10,7 +10,7 @@ export const REFERENCES: Ref[] = [
   },
   {
     n: 2,
-    text: 'V. Dhoka, T. Thorat, S. Dhage, V. Yeole, S. Wankhede, and V. Patil, "Patient-Tap: Source code and test suite," GitHub repository. Accessed: Oct. 20, 2026.',
+    text: 'R. Rathod, T. Thorat, S. Utekar, H. Thakur, and V. Dhoka, "Patient-Tap: Source code and test suite," GitHub repository. Accessed: Oct. 20, 2026.',
     url: "https://github.com/viralala/Patient-Tap",
   },
   {
