@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BAUD_RATE,
@@ -13,32 +12,25 @@ import {
   type ReadyInfo,
   type TapInfo,
 } from "@/lib/serial";
-import { demoPatientOwner, scannedPatient } from "@/lib/mock-data";
 import { Decoder } from "./decoder";
+import { ReaderWorkspace } from "./reader-workspace";
 import { LogPanel, type LogEntry } from "./log-panel";
 
 type Link_ = "idle" | "connecting" | "connected";
-type LastTap = TapInfo & { time: string; sim: boolean };
+type LastTap = TapInfo & { time: string; sim: boolean; seq: number };
 
 const MAX_LINES = 200;
 const UNKNOWN_READY: ReadyInfo = { mux: "unknown", nfc: "unknown" };
 
 /** Same demo table as the firmware, plus one unknown card. */
-const SIM_TAPS = [
-  "TAP uid=DEADBEEF known=1 blood=O- code=0",
-  "TAP uid=01020304 known=1 blood=A+ code=5",
-  "TAP uid=99887766 known=0",
-  "TAP uid=0A0B0C0D known=1 blood=AB+ code=7",
+const SIM_TAPS: { label: string; line: string }[] = [
+  { label: "Ishaan Demo (O-)", line: "TAP uid=DEADBEEF known=1 blood=O- code=0" },
+  { label: "Alex Sample (A+)", line: "TAP uid=01020304 known=1 blood=A+ code=5" },
+  { label: "Priya Demo (AB+)", line: "TAP uid=0A0B0C0D known=1 blood=AB+ code=7" },
+  { label: "Unlinked card", line: "TAP uid=99887766 known=0" },
 ];
 
 const now = () => new Date().toLocaleTimeString("en-GB");
-
-/** Demo app records that share the tapped blood group. Display data only. */
-function matchDemoRecord(blood: string | null) {
-  if (!blood) return null;
-  const candidates = [scannedPatient(), demoPatientOwner()];
-  return candidates.find((p) => p.bloodType === blood) ?? null;
-}
 
 function Chip({ label, state, text }: { label: string; state: Health | "on" | "off" | "sim"; text: string }) {
   const tone =
@@ -71,6 +63,7 @@ export function HardwareConsole() {
 
   const client = useRef<SerialClient | null>(null);
   const nextId = useRef(1);
+  const tapSeq = useRef(1);
   const simTimers = useRef<number[]>([]);
 
   useEffect(() => setSupported(isSerialSupported()), []);
@@ -86,7 +79,7 @@ export function HardwareConsole() {
       const p = parseLine(text);
       if (p.kind === "ready") setReady(p.ready);
       else if (p.kind === "tap") {
-        setLastTap({ ...p.tap, time: now(), sim: simulated });
+        setLastTap({ ...p.tap, time: now(), sim: simulated, seq: tapSeq.current++ });
         if (p.tap.known && p.tap.code !== null) setCode(p.tap.code);
       } else if (p.kind === "ack") setCode(p.code);
     },
@@ -98,18 +91,11 @@ export function HardwareConsole() {
     simTimers.current = [];
   }, []);
 
-  // Simulated feed: one READY, then a tap every few seconds.
+  // Simulated feed: one READY. Taps are sent by the buttons, so an open record is never replaced.
   useEffect(() => {
     if (!sim) return;
     log("sys", "Demo mode on. Everything below is SIMULATED, no board is connected.", true);
-    let i = 0;
-    const tick = () => {
-      onBoardLine(SIM_TAPS[i % SIM_TAPS.length], true);
-      i += 1;
-      simTimers.current.push(window.setTimeout(tick, 4000));
-    };
     simTimers.current.push(window.setTimeout(() => onBoardLine("READY mux=ok nfc=ok", true), 400));
-    simTimers.current.push(window.setTimeout(tick, 2500));
     return () => {
       stopSim();
       setReady(UNKNOWN_READY);
@@ -186,7 +172,6 @@ export function HardwareConsole() {
 
   const connected = link === "connected";
   const canSend = connected || sim;
-  const record = lastTap?.known ? matchDemoRecord(lastTap.blood) : null;
 
   const btn =
     "label min-h-[44px] rounded-btn border border-bone/30 px-4 text-bone transition-colors hover:border-bone disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:border-bone/30";
@@ -259,6 +244,21 @@ export function HardwareConsole() {
         </div>
       </div>
 
+      {sim && (
+        <div className="rounded-[18px] border border-lemon p-5 md:p-6">
+          <p className="label text-lemon">Simulated taps. No board, no card.</p>
+          <div className="mt-4 flex flex-wrap gap-3">
+            {SIM_TAPS.map((t) => (
+              <button key={t.line} type="button" className={btn} onClick={() => onBoardLine(t.line, true)}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <ReaderWorkspace tap={lastTap} canSend={connected} onSend={(c) => void send(c)} />
+
       <div className="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
         <LogPanel lines={lines} onClear={() => setLines([])} />
 
@@ -270,7 +270,7 @@ export function HardwareConsole() {
               <dt className="label text-bone/50">UID</dt>
               <dd className="tnum break-all font-mono">{lastTap.uid}</dd>
               <dt className="label text-bone/50">Known</dt>
-              <dd className="font-mono">{lastTap.known ? "Yes" : "No, not in the demo table"}</dd>
+              <dd className="font-mono">{lastTap.known ? "Yes, in the firmware table" : "Not in the firmware table"}</dd>
               <dt className="label text-bone/50">Blood</dt>
               <dd className="font-condensed text-3xl uppercase leading-none">{lastTap.blood ?? "-"}</dd>
               <dt className="label text-bone/50">Code</dt>
@@ -285,14 +285,6 @@ export function HardwareConsole() {
             </dl>
           ) : (
             <p className="mt-5 font-serif text-bone/60">No card yet. Tap one on the reader.</p>
-          )}
-          {record && (
-            <p className="mt-5 border-t border-bone/15 pt-4 font-serif text-sm text-bone/70">
-              The app has a demo record with this blood group: {record.name}, {record.patientId}.{" "}
-              <Link href="/app" className="arrow-link text-bone underline underline-offset-4">
-                Open the app
-              </Link>
-            </p>
           )}
         </div>
       </div>

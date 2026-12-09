@@ -165,7 +165,7 @@ export function DecryptedProfile({
                 </p>
               </div>
               <a
-                href={`tel:${c.phone.replace(/[^+d]/g, "")}`}
+                href={`tel:${c.phone.replace(/[^+\d]/g, "")}`}
                 className="inline-flex items-center gap-1.5 rounded-pill bg-royal-500 px-4 py-2 text-xs font-semibold text-white transition-transform active:scale-95"
               >
                 <PhoneCall className="h-3.5 w-3.5" />

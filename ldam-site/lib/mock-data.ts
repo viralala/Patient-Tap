@@ -63,3 +63,37 @@ export function newPatientDraft(): PatientProfile {
     treatmentLog: [],
   };
 }
+
+/** A third fictional record, so each demo card on the reader has its own patient. */
+export function thirdPatient(): PatientProfile {
+  return {
+    patientId: "PT-2210",
+    name: "Priya Demo",
+    bloodType: "AB+",
+    dnr: false,
+    bloodDonor: true,
+    allergies: ["Aspirin"],
+    medications: [{ name: "Levothyroxine", dose: "75mcg", frequency: "Daily" }],
+    emergencyContacts: [
+      { name: "Rohan Demo", phone: "555-0104", relation: "Brother" },
+      { name: "Meera Demo", phone: "555-0105", relation: "Mother" },
+    ],
+    treatmentLog: [],
+    updatedAt: hoursAgo(50),
+  };
+}
+
+/** Every fictional patient the reader page can show. */
+export function demoPatients(): PatientProfile[] {
+  return [scannedPatient(), demoPatientOwner(), thirdPatient()];
+}
+
+/**
+ * Card UIDs the firmware's demo table knows (see the .ino), each linked to one
+ * demo patient. A real card has another UID, so the page lets you link it.
+ */
+export const DEMO_CARD_LINKS: Record<string, string> = {
+  DEADBEEF: "PT-0007",
+  "01020304": "PT-1042",
+  "0A0B0C0D": "PT-2210",
+};

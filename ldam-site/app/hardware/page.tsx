@@ -27,7 +27,7 @@ export default function HardwarePage() {
         <div className="shell pb-24 pt-32 md:pt-40">
           <PageHeader label="Hardware / Web Serial" title={<>Live from the board</>}>
             <p>
-              The Uno prints one line for each tap. This page reads those lines in your browser, lights the decoder
+              The Uno prints one line for each tap. This page reads those lines in your browser, opens the patient record like the app does, prepares the emergency-contact alerts, lights the decoder
               and lets you send commands back. Nothing is uploaded.
             </p>
           </PageHeader>
