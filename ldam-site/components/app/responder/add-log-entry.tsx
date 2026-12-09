@@ -73,7 +73,7 @@ export function AddLogEntry({
     try {
       const bytes = await encryptProfile(profile);
       const updated = await appendLogEntry(bytes, entry);
-      res = await writeToTag(updated);
+      res = await writeToTag(updated, { overwrite: true }); // the card already holds this patient's record
     } catch {
       res = { ok: false, error: "crypto" as const };
     }

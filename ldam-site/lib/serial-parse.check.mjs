@@ -54,3 +54,15 @@ assert.deepEqual(parseLine("OK code=5"), { kind: "ack", code: 5 });
   assert.equal(feedAll(["DATA QUJD", "PAYLOAD end"]), null);
 }
 console.log("serial-parse.check ok");
+
+// --- card problems ---
+for (const e of ["blank", "corrupt", "locked", "nondef", "norec", "read"])
+  assert.deepEqual(parseLine(`PAYLOAD err=${e}`), { kind: "payload-err", error: e });
+assert.deepEqual(parseLine("WROTE err=locked"), { kind: "wrote", ok: false, error: "locked" });
+assert.deepEqual(parseLine("WROTE err=notblank card=ours"), { kind: "wrote", ok: false, error: "notblank", card: "ours" });
+assert.deepEqual(parseLine("WROTE err=notblank card=corrupt"), { kind: "wrote", ok: false, error: "notblank", card: "corrupt" });
+assert.equal(parseLine("WROTE err=notblank card=bogus").kind, "other");
+for (const a of ["wrong", "corrupt", "locked", "memory", "warn"])
+  assert.deepEqual(parseLine(`ALARM ${a}`), { kind: "alarm", alarm: a });
+assert.equal(parseLine("ALARM nope").kind, "other");
+console.log("serial-parse card-problem checks passed");

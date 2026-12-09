@@ -19,6 +19,14 @@ const STEPS = [
   "Pick the Arduino port in the browser list. Use Chrome or Edge on a desktop. Tap an NTAG215 card that holds a Patient-Tap record, or write one with the panel on this page.",
 ];
 
+const ALARMS: { pattern: string; name: string; when: string }[] = [
+  { pattern: "3 short", name: "Incorrect card", when: "Not an NTAG215, not NDEF formatted, or not a Patient-Tap card." },
+  { pattern: "1 long, 2 short", name: "Corrupted card", when: "The data on the card is damaged." },
+  { pattern: "2 long", name: "Restricted card", when: "The card is read- or write-protected." },
+  { pattern: "short, long, short", name: "Memory problem", when: "The record does not fit, or the write or read-back check failed." },
+  { pattern: "2 medium", name: "Card not empty", when: "Writing would replace data. The page asks you to confirm first." },
+];
+
 export default function HardwarePage() {
   return (
     <>
@@ -52,8 +60,27 @@ export default function HardwarePage() {
               </ol>
               <p className="label mt-8 text-bone/50">Commands</p>
               <p className="mt-2 font-mono text-sm leading-7 text-bone/70">
-                PING, BEEP, BEEP2, CODE 0 to 7, STATUS, and WRITE with D chunks to write a card. One per line, 115200 baud. After each tap on an NTAG215 the board streams the card payload as PAYLOAD and DATA lines.
+                PING, BEEP, BEEP2, CODE 0 to 7, STATUS, and WRITE with D chunks to write a card (WRITE arm force replaces a card that is not blank). One per line, 115200 baud. After each tap on an NTAG215 the board streams the card payload as PAYLOAD and DATA lines.
               </p>
+            </div>
+            <div className="lg:col-span-2" aria-labelledby="card-alarms">
+              <p className="label text-bone/50">Card problems</p>
+              <h2 id="card-alarms" className="display mt-4 text-[clamp(2rem,5vw,3.5rem)]">
+                What the buzzer says
+              </h2>
+              <p className="mt-4 max-w-2xl font-serif text-lg leading-snug text-bone/75">
+                The board checks every card before it reads or writes it. A problem sounds one of these patterns on
+                the buzzer, and this page plays the same pattern through your speakers.
+              </p>
+              <ul className="mt-6 grid gap-3 md:grid-cols-2">
+                {ALARMS.map((a) => (
+                  <li key={a.name} className="rounded-[14px] border border-bone/15 p-4">
+                    <p className="font-serif text-xl text-bone">{a.name}</p>
+                    <p className="label mt-1 text-lemon">{a.pattern}</p>
+                    <p className="mt-2 font-serif text-bone/70">{a.when}</p>
+                  </li>
+                ))}
+              </ul>
             </div>
             <figure>
               <div className="overflow-hidden rounded-[18px] border border-bone/15 bg-bone">

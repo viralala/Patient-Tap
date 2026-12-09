@@ -13,9 +13,13 @@ export type TapInfo = {
 };
 
 /** Why the board could not hand over a card payload. */
-export type PayloadError = "type" | "nondef" | "norec" | "read";
+export type PayloadError = "blank" | "type" | "nondef" | "norec" | "corrupt" | "locked" | "read";
 /** Why a card write failed on the board. */
-export type WriteError = "type" | "full" | "write" | "verify";
+export type WriteError = "type" | "full" | "write" | "verify" | "locked" | "notblank";
+/** What a card that is not blank already holds (sent with a "notblank" refusal). */
+export type CardHeld = "ours" | "other" | "corrupt";
+/** The buzzer patterns the board plays for card problems. */
+export type AlarmKind = "wrong" | "corrupt" | "locked" | "memory" | "warn";
 
 export type ParsedLine =
   | { kind: "ready"; ready: ReadyInfo }
@@ -26,7 +30,8 @@ export type ParsedLine =
   | { kind: "payload-err"; error: PayloadError }
   | { kind: "write-ack"; step: "len" | "chunk" | "armed" | "cancel" }
   | { kind: "wrote"; ok: true; bytes: number }
-  | { kind: "wrote"; ok: false; error: WriteError }
+  | { kind: "wrote"; ok: false; error: WriteError; card?: CardHeld }
+  | { kind: "alarm"; alarm: AlarmKind }
   | { kind: "pong" }
   | { kind: "ack"; code: number }
   | { kind: "error"; text: string }
@@ -81,7 +86,7 @@ export function parseLine(line: string): ParsedLine {
   const pd = /^DATA ([A-Za-z0-9+/=]{1,64})$/.exec(t);
   if (pd) return { kind: "payload-data", chunk: pd[1] };
   if (t === "PAYLOAD end") return { kind: "payload-end" };
-  const pe = /^PAYLOAD err=(type|nondef|norec|read)$/.exec(t);
+  const pe = /^PAYLOAD err=(blank|type|nondef|norec|corrupt|locked|read)$/.exec(t);
   if (pe) return { kind: "payload-err", error: pe[1] as PayloadError };
   if (/^OK write len=\d+$/.test(t)) return { kind: "write-ack", step: "len" };
   if (t === "OK d") return { kind: "write-ack", step: "chunk" };
@@ -89,8 +94,13 @@ export function parseLine(line: string): ParsedLine {
   if (t === "OK cancel") return { kind: "write-ack", step: "cancel" };
   const wo = /^WROTE ok bytes=(\d+)$/.exec(t);
   if (wo) return { kind: "wrote", ok: true, bytes: Number(wo[1]) };
-  const we = /^WROTE err=(type|full|write|verify)$/.exec(t);
-  if (we) return { kind: "wrote", ok: false, error: we[1] as WriteError };
+  const we = /^WROTE err=(type|full|write|verify|locked|notblank)(?: card=(ours|other|corrupt))?$/.exec(t);
+  if (we) {
+    const base = { kind: "wrote" as const, ok: false as const, error: we[1] as WriteError };
+    return we[2] ? { ...base, card: we[2] as CardHeld } : base;
+  }
+  const al = /^ALARM (wrong|corrupt|locked|memory|warn)$/.exec(t);
+  if (al) return { kind: "alarm", alarm: al[1] as AlarmKind };
   if (t === "PONG") return { kind: "pong" };
   const ack = /^OK code=([0-7])$/.exec(t);
   if (ack) return { kind: "ack", code: Number(ack[1]) };

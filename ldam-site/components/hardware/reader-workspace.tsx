@@ -5,23 +5,37 @@ import {
   BellRing,
   ClipboardPlus,
   Copy,
+  FilePlus2,
   Nfc,
+  Pencil,
   PhoneCall,
   ScanLine,
+  SquareUser,
   ScrollText,
   ShieldAlert,
   ShieldCheck,
   MessageSquare,
 } from "lucide-react";
 import { BLOOD_LABELS, type TapInfo } from "@/lib/serial-parse";
-import { hasAllergies, type PatientProfile } from "@/lib/models";
+import { emptyProfile, hasAllergies, type PatientProfile } from "@/lib/models";
 import { DEMO_CARD_LINKS, demoPatients } from "@/lib/mock-data";
 import { useAppStore } from "@/lib/store";
 import { useReaderStore, type ContactAlert } from "@/lib/reader-store";
-import { encryptProfile, decryptProfile, writeToTag, tagWriteErrorMessage, type DecryptResult } from "@/lib/services";
+import {
+  encryptProfile,
+  decryptProfile,
+  writeToTag,
+  tagWriteErrorMessage,
+  notBlankMessage,
+  type DecryptResult,
+} from "@/lib/services";
 import { fromB64 } from "@/lib/b64";
 import { playBeep } from "@/lib/beep";
 import { PillNav, type NavItem } from "@/components/app/ui/pill-nav";
+import { RoleSwitch, type Role } from "@/components/app/ui/role-switch";
+import { PatientDashboard } from "@/components/app/patient/dashboard";
+import { ProfileForm } from "@/components/app/patient/profile-form";
+import { WriteToTag } from "@/components/app/patient/write-to-tag";
 import { Toaster } from "@/components/app/ui/toast";
 import { PulsingRing } from "@/components/app/ui/pulsing-ring";
 import { Screen, ScreenHeader, Card } from "@/components/app/ui/screen";
@@ -43,13 +57,20 @@ export type PayloadState = {
 type Source = "card" | "uid";
 
 const FALLBACK_WHY: Record<string, string> = {
-  type: "This card is not an NTAG, for example a MIFARE Classic card, so it cannot hold the payload.",
-  nondef: "The card holds no NDEF data yet.",
+  blank: "The card is blank: there is no record on it yet. Write one from the Patient side.",
+  type: "Incorrect card: it is not an NTAG, for example a MIFARE Classic card, so it cannot hold the payload.",
+  nondef: "Incorrect card: it is not NDEF formatted.",
   norec: "The card has no Patient-Tap record.",
   read: "The board could not read the card memory.",
   short: "The payload arrived incomplete.",
   timeout: "The board sent no payload. The Uno may run an older sketch.",
 };
+
+const PATIENT_NAV: NavItem[] = [
+  { key: "profile", label: "Profile", icon: SquareUser },
+  { key: "edit", label: "Edit", icon: Pencil },
+  { key: "write", label: "Write", icon: Nfc },
+];
 
 const NAV: NavItem[] = [
   { key: "record", label: "Record", icon: ScanLine },
@@ -57,7 +78,7 @@ const NAV: NavItem[] = [
   { key: "log", label: "Log", icon: ScrollText },
 ];
 
-type Step = "idle" | "uid" | "match" | "verify" | "done" | "nomatch" | "failed";
+type Step = "idle" | "uid" | "match" | "verify" | "done" | "nomatch" | "failed" | "problem";
 
 const stepLabels = (source: Source | null) => [
   { key: "uid" as const, label: "UID read by the RC522" },
@@ -115,8 +136,13 @@ export function ReaderWorkspace({
   const [source, setSource] = useState<Source | null>(null);
   const [why, setWhy] = useState<string>("");
   const [writePick, setWritePick] = useState("");
-  const [writeMsg, setWriteMsg] = useState<{ tone: "info" | "ok" | "bad"; text: string } | null>(null);
+  const [writeMsg, setWriteMsg] = useState<{ tone: "info" | "ok" | "bad" | "warn"; text: string } | null>(null);
   const [writeBusy, setWriteBusy] = useState(false);
+  const [needsOverwrite, setNeedsOverwrite] = useState(false);
+  const [problem, setProblem] = useState<"corrupt" | "locked" | null>(null);
+  const [role, setRole] = useState<Role>("responder");
+  const [ptab, setPtab] = useState("profile");
+  const setOwnerProfile = useAppStore((s) => s.setOwnerProfile);
   const payloadRef = useRef(payload);
   payloadRef.current = payload;
   const lastBytes = useRef<Uint8Array | null>(null);
@@ -226,6 +252,8 @@ export function ReaderWorkspace({
     if (!tap || tap.seq === lastSeq.current) return;
     lastSeq.current = tap.seq;
     setUid(tap.uid);
+    setRole("responder");
+    setProblem(null);
     setTab("record");
     setScanned(null);
     setSource(null);
@@ -243,6 +271,12 @@ export function ReaderWorkspace({
       const pl = payloadRef.current;
       if (pl && pl.seq === tap.seq && pl.status === "done" && pl.b64) {
         await openFromCard(tap.uid, pl.b64, tap);
+        return;
+      }
+      if (pl && pl.seq === tap.seq && (pl.error === "corrupt" || pl.error === "locked")) {
+        setScanned(null);
+        setProblem(pl.error);
+        setStep("problem");
         return;
       }
       setWhy(FALLBACK_WHY[pl && pl.seq === tap.seq ? (pl.error ?? "timeout") : "timeout"] ?? FALLBACK_WHY.timeout);
@@ -271,19 +305,20 @@ export function ReaderWorkspace({
     }
   };
 
-  const writeCard = async () => {
+  const writeCard = async (force = false) => {
     const p = byId(writePick);
     if (!p) return;
     setWriteBusy(true);
+    setNeedsOverwrite(false);
     setWriteMsg({ tone: "info", text: "Hold a blank or NTAG215 card on the reader." });
     try {
       const bytes = await encryptProfile(p);
-      const r = await writeToTag(bytes);
-      setWriteMsg(
-        r.ok
-          ? { tone: "ok", text: `Wrote ${p.name} to the card. Tap it to read it back.` }
-          : { tone: "bad", text: r.error ? tagWriteErrorMessage(r.error) : "Write failed." },
-      );
+      const r = await writeToTag(bytes, { overwrite: force });
+      if (r.ok) setWriteMsg({ tone: "ok", text: `Wrote ${p.name} to the card. Tap it to read it back.` });
+      else if (r.error === "notblank") {
+        setNeedsOverwrite(true);
+        setWriteMsg({ tone: "warn", text: `${notBlankMessage(r.card)} Nothing was written.` });
+      } else setWriteMsg({ tone: "bad", text: r.error ? tagWriteErrorMessage(r.error) : "Write failed." });
     } catch {
       setWriteMsg({ tone: "bad", text: tagWriteErrorMessage("crypto") });
     }
@@ -317,12 +352,25 @@ export function ReaderWorkspace({
               Do not trust its contents.
             </p>
           </>
+        ) : step === "problem" ? (
+          <>
+            <PulsingRing icon={ShieldAlert} active={false} tone="critical" />
+            <h2 className="mt-6 font-display text-xl font-semibold text-ink">
+              {problem === "locked" ? "Restricted card" : "Card is corrupted"}
+            </h2>
+            <p role="alert" className="mt-2 max-w-xs text-sm text-ink/70">
+              {problem === "locked"
+                ? "This card is read-protected, so the record cannot be read. Use a different card."
+                : "The data on this card is damaged, so the record cannot be trusted or read. Do not use this card. Write a fresh record to a new card, or overwrite this one from the Patient side."}
+            </p>
+            <p className="mt-3 max-w-xs text-xs text-ink/50">The reader sounded the alarm pattern for this card.</p>
+          </>
         ) : step === "nomatch" && uid ? (
           <div className="w-full max-w-xs text-left">
             <h2 className="font-display text-xl font-semibold text-ink">Card not linked</h2>
             <p className="mt-2 text-sm text-ink/55">
               UID <span className="font-mono text-ink">{uid}</span> is not linked to a record on
-              this page. Link it to one of the demo patients:
+              this page. {why} Link it to one of the demo patients:
             </p>
             <select
               value={pending}
@@ -377,11 +425,41 @@ export function ReaderWorkspace({
         <div className="relative mx-auto flex h-[min(860px,88vh)] max-w-[460px] flex-col overflow-hidden rounded-[36px] border border-bone/20 bg-paper text-ink">
           <div className="shrink-0 border-b border-paper-line bg-paper-sunk/60 px-4 py-2.5">
             <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.14em] text-ink/55">
-              <span>Responder · RC522 reader</span>
-              <span className="text-royal-600">{uid ? `UID ${uid}` : "No card yet"}</span>
+              <span>{role === "patient" ? "Patient · write a card" : "Responder · RC522 reader"}</span>
+              {role === "patient" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOwnerProfile({
+                      ...emptyProfile(),
+                      patientId: `PT-${Math.floor(1000 + Math.random() * 9000)}`,
+                    });
+                    setPtab("edit");
+                  }}
+                  className="inline-flex items-center gap-1 text-royal-600 transition-colors hover:text-royal-800"
+                >
+                  <FilePlus2 className="h-3 w-3" /> New blank profile
+                </button>
+              ) : (
+                <span className="text-royal-600">{uid ? `UID ${uid}` : "No card yet"}</span>
+              )}
+            </div>
+            <div className="mt-2">
+              <RoleSwitch role={role} onChange={setRole} />
             </div>
           </div>
           <div className="relative flex-1 overflow-hidden">
+            {role === "patient" ? (
+              <>
+                <div key={`patient-${ptab}`} className="screen-in h-full">
+                  {ptab === "profile" && <PatientDashboard onEdit={() => setPtab("edit")} onWrite={() => setPtab("write")} />}
+                  {ptab === "edit" && <ProfileForm onSaved={() => setPtab("profile")} />}
+                  {ptab === "write" && <WriteToTag onDone={() => setPtab("profile")} />}
+                </div>
+                <PillNav items={PATIENT_NAV} active={ptab} onChange={setPtab} />
+              </>
+            ) : (
+            <>
             <div key={`${tab}-${profile ? profile.patientId : "none"}-${step}`} className="screen-in h-full">
               {tab === "record" &&
                 (profile ? (
@@ -400,6 +478,8 @@ export function ReaderWorkspace({
               {tab === "log" && <TreatmentLog onGoScan={() => setTab("record")} />}
             </div>
             <PillNav items={NAV} active={tab} onChange={setTab} />
+            </>
+            )}
           </div>
         </div>
       </div>
@@ -414,7 +494,9 @@ export function ReaderWorkspace({
               const idx = ORDER.indexOf(s.key);
               const done = step === "done" || (cur >= 0 && idx < cur) || (cur === idx && s.key === "done");
               const active = cur === idx && step !== "done";
-              const bad = (step === "failed" && s.key === "verify") || (step === "nomatch" && s.key === "match");
+              const bad =
+                (step === "failed" && s.key === "verify") ||
+                ((step === "nomatch" || step === "problem") && s.key === "match");
               return (
                 <li key={s.key} className="flex items-center gap-3 font-mono text-[13px]">
                   <span
@@ -567,8 +649,31 @@ export function ReaderWorkspace({
                 writeMsg.tone === "bad" ? "text-scarlet" : writeMsg.tone === "ok" ? "text-bone" : "text-lemon"
               }`}
             >
+              {writeMsg.tone === "warn" && <span className="mr-2 font-semibold uppercase">Warning</span>}
               {writeMsg.text}
             </p>
+          )}
+          {needsOverwrite && (
+            <div className="mt-3 flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={writeBusy}
+                onClick={() => void writeCard(true)}
+                className="label min-h-[44px] rounded-btn border border-scarlet px-4 text-bone transition-colors hover:bg-scarlet/20 disabled:opacity-35"
+              >
+                Overwrite the card
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNeedsOverwrite(false);
+                  setWriteMsg(null);
+                }}
+                className="label min-h-[44px] rounded-btn border border-bone/30 px-4 text-bone hover:border-bone"
+              >
+                Cancel
+              </button>
+            </div>
           )}
         </div>
 

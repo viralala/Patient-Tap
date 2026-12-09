@@ -10,7 +10,9 @@ import {
   nfcMode,
   estimateEncodedBytes,
   tagWriteErrorMessage,
+  notBlankMessage,
   TAG_CAPACITY_BYTES,
+  type CardHeld,
   type NfcMode,
   type TagWriteError,
 } from "@/lib/services";
@@ -19,7 +21,15 @@ import { Screen, ScreenHeader } from "@/components/app/ui/screen";
 import { PulsingRing } from "@/components/app/ui/pulsing-ring";
 import { ActionButton } from "@/components/app/ui/action-button";
 
-type Status = "ready" | "encrypting" | "writing" | "success" | "error";
+type Status = "ready" | "encrypting" | "writing" | "success" | "warn" | "error";
+
+const ERROR_TITLE: Partial<Record<TagWriteError, string>> = {
+  type: "Incorrect card",
+  locked: "Restricted card",
+  memory: "Memory problem",
+  full: "Not enough space",
+  notag: "No card found",
+};
 
 export function WriteToTag({ onDone }: { onDone: () => void }) {
   const profile = useAppStore((s) => s.ownerProfile);
@@ -27,9 +37,10 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
   const [bytes, setBytes] = useState(0);
   const [error, setError] = useState<TagWriteError | null>(null);
   const [mode, setMode] = useState<NfcMode | null>(null);
+  const [held, setHeld] = useState<CardHeld | undefined>(undefined);
   useEffect(() => setMode(nfcMode()), []);
 
-  const run = async () => {
+  const run = async (overwrite = false) => {
     setError(null);
     setStatus("encrypting");
     let encoded: Uint8Array;
@@ -42,9 +53,12 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
     }
     setBytes(encoded.length);
     setStatus("writing");
-    const res = await writeToTag(encoded);
+    const res = await writeToTag(encoded, { overwrite });
     if (res.ok) setStatus("success");
-    else {
+    else if (res.error === "notblank") {
+      setHeld(res.card);
+      setStatus("warn");
+    } else {
       setError(res.error);
       setStatus("error");
     }
@@ -62,7 +76,11 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
           <>
             <PulsingRing icon={Nfc} active={false} />
             <h2 className="mt-6 font-display text-xl font-semibold text-ink">
-              {mode === "simulated" ? "Write to a simulated card" : "Hold your phone to the card"}
+              {mode === "simulated"
+                ? "Write to a simulated card"
+                : mode === "reader"
+                  ? "Write to a card on the reader"
+                  : "Hold your phone to the card"}
             </h2>
             <p className="mt-2 max-w-xs text-sm text-ink/55">
               Your record is encrypted with AES-256-GCM, then written to the
@@ -70,6 +88,13 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
               contacts and the treatment log go on the card. Donor flags and
               contact relations stay on this device.
             </p>
+            {mode === "reader" && (
+              <p className="mt-4 max-w-xs rounded-2xl bg-paper-sunk px-4 py-3 text-left text-xs leading-relaxed text-ink/60">
+                The write goes through the RC522 reader on the Uno. Press the button, then hold an NTAG215 card
+                on the reader. The board checks the card first and warns you if it is not empty, is corrupted, is
+                restricted or is the wrong type.
+              </p>
+            )}
             {mode === "simulated" && (
               <p className="mt-4 max-w-xs rounded-2xl bg-paper-sunk px-4 py-3 text-left text-xs leading-relaxed text-ink/60">
                 This browser has no Web NFC (desktop and iPhone browsers do not).
@@ -96,7 +121,7 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
           <>
             <PulsingRing icon={Nfc} />
             <h2 className="mt-6 font-display text-xl font-semibold text-ink">
-              Writing to tag… hold steady
+              {mode === "reader" ? "Hold the card on the reader…" : "Writing to tag… hold steady"}
             </h2>
             <p className="mt-2 font-mono text-sm text-ink/50 tnum">
               {bytes} B encrypted
@@ -123,12 +148,31 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
           </>
         )}
 
+        {status === "warn" && (
+          <>
+            <div className="grid h-28 w-28 place-items-center rounded-full bg-critical/10 text-critical">
+              <AlertTriangle className="h-14 w-14" strokeWidth={2} />
+            </div>
+            <h2 className="mt-6 font-display text-xl font-semibold text-ink">
+              {held === "corrupt" ? "Card is corrupted" : "Card is not empty"}
+            </h2>
+            <p role="alert" className="mt-2 max-w-xs text-sm text-ink/70">
+              {notBlankMessage(held)}
+            </p>
+            <p className="mt-3 max-w-xs text-xs text-ink/50">
+              Nothing was written. Keep the same card on the reader if you overwrite it.
+            </p>
+          </>
+        )}
+
         {status === "error" && (
           <>
             <div className="grid h-28 w-28 place-items-center rounded-full bg-critical/10 text-critical">
               <AlertTriangle className="h-14 w-14" strokeWidth={2} />
             </div>
-            <h2 className="mt-6 font-display text-xl font-semibold text-ink">Write failed</h2>
+            <h2 className="mt-6 font-display text-xl font-semibold text-ink">
+              {(error && ERROR_TITLE[error]) || "Write failed"}
+            </h2>
             <p className="mt-2 max-w-xs text-sm text-ink/55">
               {error ? tagWriteErrorMessage(error) : "Something went wrong."}
             </p>
@@ -138,7 +182,7 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
 
       <div className="space-y-3">
         {status === "ready" && (
-          <ActionButton onClick={run} icon={Nfc}>
+          <ActionButton onClick={() => void run()} icon={Nfc}>
             Encrypt &amp; write
           </ActionButton>
         )}
@@ -155,8 +199,18 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
             </ActionButton>
           </>
         )}
+        {status === "warn" && (
+          <>
+            <ActionButton onClick={() => void run(true)} variant="critical" icon={Nfc}>
+              Overwrite the card
+            </ActionButton>
+            <ActionButton onClick={() => setStatus("ready")} variant="ghost">
+              Cancel
+            </ActionButton>
+          </>
+        )}
         {status === "error" && (
-          <ActionButton onClick={run} variant="critical" icon={RotateCcw}>
+          <ActionButton onClick={() => void run()} variant="critical" icon={RotateCcw}>
             Try again
           </ActionButton>
         )}

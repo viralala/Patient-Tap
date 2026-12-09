@@ -18,6 +18,45 @@ function audio(): AudioContext | null {
   return ctx;
 }
 
+const secs = (ms: number) => ms / 1000;
+
+/** Play a pattern of beep lengths in ms, with a short gap between them. */
+function playPattern(lengths: number[], freq: number): void {
+  if (!enabled) return;
+  const a = audio();
+  if (!a) return;
+  const gap = 0.09;
+  let t0 = a.currentTime;
+  for (const ms of lengths) {
+    const len = secs(ms);
+    const osc = a.createOscillator();
+    const gain = a.createGain();
+    osc.type = "square";
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.exponentialRampToValueAtTime(0.15, t0 + 0.01);
+    gain.gain.setValueAtTime(0.15, t0 + len - 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
+    osc.connect(gain).connect(a.destination);
+    osc.start(t0);
+    osc.stop(t0 + len + 0.02);
+    t0 += len + gap;
+  }
+}
+
+/** The patterns the Uno's buzzer plays for card problems (see the sketch header). */
+export const ALARM_PATTERNS: Record<"wrong" | "corrupt" | "locked" | "memory" | "warn", number[]> = {
+  wrong: [80, 80, 80], // incorrect card
+  corrupt: [400, 80, 80], // damaged data on the card
+  locked: [400, 400], // restricted card
+  memory: [80, 400, 80], // storage problem: does not fit, write or verify failed
+  warn: [200, 200], // card is not blank
+};
+
+export function playAlarm(kind: keyof typeof ALARM_PATTERNS): void {
+  playPattern(ALARM_PATTERNS[kind], 1100);
+}
+
 /** Play `times` short beeps. Needs a prior click on the page (browser rule), which Connect or any button gives. */
 export function playBeep(times = 1, freq = 2000, ms = 120): void {
   if (!enabled) return;

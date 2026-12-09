@@ -16,10 +16,17 @@ import {
 } from "@/lib/serial";
 import { Decoder } from "./decoder";
 import { ReaderWorkspace, type PayloadState } from "./reader-workspace";
-import { setTagWriter, encryptProfile, type TagWriteResult, type TagWriteError } from "@/lib/services";
+import {
+  setTagWriter,
+  encryptProfile,
+  type TagWriteResult,
+  type TagWriteError,
+  type WriteOptions,
+  type CardHeld,
+} from "@/lib/services";
 import { demoPatients, DEMO_CARD_LINKS } from "@/lib/mock-data";
 import { toB64 } from "@/lib/b64";
-import { playBeep, setSoundEnabled } from "@/lib/beep";
+import { playAlarm, playBeep, setSoundEnabled } from "@/lib/beep";
 import { useToast } from "@/components/app/ui/toast";
 import { LogPanel, type LogEntry } from "./log-panel";
 
@@ -36,11 +43,31 @@ const SIM_TAPS: { label: string; line: string; tamper?: boolean }[] = [
   { label: "Priya Demo (AB+)", line: "TAP uid=0A0B0C0D known=1 blood=AB+ code=7" },
   { label: "Unlinked card", line: "TAP uid=99887766 known=0" },
   { label: "Tampered card (Priya)", line: "TAP uid=0A0B0C0D known=1 blood=AB+ code=7", tamper: true },
+  { label: "Corrupted card", line: "TAP uid=0BADC0DE known=0" },
+  { label: "Restricted card", line: "TAP uid=10C4ED00 known=0" },
+  { label: "Wrong card (MIFARE)", line: "TAP uid=C1A55100 known=0" },
 ];
+
+/** Cards that only exist in demo mode, with the fault each one has. */
+const SIM_FAULTY: Record<string, "corrupt" | "locked" | "type"> = {
+  "0BADC0DE": "corrupt",
+  "10C4ED00": "locked",
+  C1A55100: "type",
+};
 
 type Waiter = { test: (p: ParsedLine) => boolean; resolve: (p: ParsedLine | null) => void; timer: number };
 
 const now = () => new Date().toLocaleTimeString("en-GB");
+
+type SimKind = "blank" | "ours" | "corrupt" | "locked" | "type";
+
+/** What a simulated card holds right now. */
+function simKind(uid: string, written: Record<string, Uint8Array>): SimKind {
+  if (written[uid]) return "ours";
+  const faulty = SIM_FAULTY[uid];
+  if (faulty) return faulty;
+  return DEMO_CARD_LINKS[uid] ? "ours" : "blank";
+}
 
 function Chip({ label, state, text }: { label: string; state: Health | "on" | "off" | "sim"; text: string }) {
   const tone =
@@ -81,6 +108,7 @@ export function HardwareConsole() {
   const writing = useRef(false);
   const lastUid = useRef<string | null>(null);
   const simCards = useRef<Record<string, Uint8Array>>({});
+  const tapBeep = useRef<number | null>(null);
   const push = useToast((s) => s.push);
   const simTimers = useRef<number[]>([]);
 
@@ -106,12 +134,20 @@ export function HardwareConsole() {
       else if (p.kind === "tap") {
         lastUid.current = p.tap.uid;
         if (writing.current) return; // the tap that goes with a card write is not a new patient
-        playBeep(p.tap.known ? 1 : 2); // same pattern as the board: one beep known, two unknown
+        // Same pattern as the board: one beep known, two unknown. Held back briefly so a card
+        // problem (ALARM line) can replace it, as on the board.
+        if (tapBeep.current) window.clearTimeout(tapBeep.current);
+        const times = p.tap.known ? 1 : 2;
+        tapBeep.current = window.setTimeout(() => playBeep(times), 450);
         const seq = tapSeq.current++;
         assembler.current = new PayloadAssembler();
         setPayload({ seq, status: "pending" });
         setLastTap({ ...p.tap, time: now(), sim: simulated, seq });
         if (p.tap.known && p.tap.code !== null) setCode(p.tap.code);
+      } else if (p.kind === "alarm") {
+        if (tapBeep.current) window.clearTimeout(tapBeep.current);
+        tapBeep.current = null;
+        playAlarm(p.alarm);
       } else if (p.kind === "ack") setCode(p.code);
       else if (p.kind.startsWith("payload")) {
         const r = assembler.current.feed(p);
@@ -128,14 +164,21 @@ export function HardwareConsole() {
     async (line: string, tamper = false) => {
       onBoardLine(line, true);
       const uid = /uid=([0-9A-F]+)/i.exec(line)?.[1]?.toUpperCase() ?? "";
+      const t = (fn: () => void, ms: number) => simTimers.current.push(window.setTimeout(fn, ms));
+      const kind = simKind(uid, simCards.current);
+      if (kind === "blank") return void t(() => onBoardLine("PAYLOAD err=blank", true), 250);
+      if (kind === "corrupt" || kind === "locked" || kind === "type") {
+        t(() => onBoardLine(`PAYLOAD err=${kind}`, true), 250);
+        t(() => onBoardLine(kind === "type" ? "ALARM wrong" : `ALARM ${kind}`, true), 300);
+        return;
+      }
       let bytes: Uint8Array | null = simCards.current[uid] ?? null;
       if (!bytes) {
         const id = DEMO_CARD_LINKS[uid];
         const p = demoPatients().find((x) => x.patientId === id);
         if (p) bytes = await encryptProfile(p);
       }
-      const t = (fn: () => void, ms: number) => simTimers.current.push(window.setTimeout(fn, ms));
-      if (!bytes) return void t(() => onBoardLine("PAYLOAD err=nondef", true), 250);
+      if (!bytes) return void t(() => onBoardLine("PAYLOAD err=blank", true), 250);
       const copy = bytes.slice();
       if (tamper) copy[20] ^= 0x01;
       const b64 = toB64(copy);
@@ -254,11 +297,29 @@ export function HardwareConsole() {
   useEffect(() => {
     const real = link === "connected" && !sim;
     if (!sim && !real) return;
-    const writer = async (bytes: Uint8Array): Promise<TagWriteResult> => {
+    const writer = async (bytes: Uint8Array, opts?: WriteOptions): Promise<TagWriteResult> => {
       if (sim) {
         await new Promise((r) => setTimeout(r, 1200));
         const uid = lastUid.current;
         if (!uid) return { ok: false, error: "notag" };
+        const kind = simKind(uid, simCards.current);
+        const emit = (l: string) => onBoardLine(l, true);
+        if (kind === "type") {
+          emit("WROTE err=type");
+          emit("ALARM wrong");
+          return { ok: false, error: "type" };
+        }
+        if (kind === "locked") {
+          emit("WROTE err=locked");
+          emit("ALARM locked");
+          return { ok: false, error: "locked" };
+        }
+        if ((kind === "ours" || kind === "corrupt") && !opts?.overwrite) {
+          const card: CardHeld = kind;
+          emit(`WROTE err=notblank card=${card}`);
+          emit(card === "corrupt" ? "ALARM corrupt" : "ALARM warn");
+          return { ok: false, error: "notblank", card };
+        }
         simCards.current[uid] = bytes.slice();
         log("sys", `Wrote ${bytes.length} bytes to the simulated card ${uid}.`, true);
         return { ok: true, error: null };
@@ -281,7 +342,7 @@ export function HardwareConsole() {
           if (!k || k.kind !== "write-ack") return fail("unknown");
         }
         const wrote = waitFor((p) => p.kind === "wrote", 20000); // register first: a card already on the reader is written at once
-        const armed = await step("WRITE arm", (p) => p.kind === "write-ack" && p.step === "armed", 2500);
+        const armed = await step(opts?.overwrite ? "WRITE arm force" : "WRITE arm", (p) => p.kind === "write-ack" && p.step === "armed", 2500);
         if (!armed || armed.kind !== "write-ack") return fail("unknown");
         push("Hold the card on the reader now.");
         const done = await wrote;
@@ -290,7 +351,16 @@ export function HardwareConsole() {
           return fail("notag");
         }
         if (done.ok) return { ok: true, error: null };
-        return fail(done.error === "type" ? "type" : done.error === "full" ? "full" : "moved");
+        if (done.error === "notblank") return { ok: false, error: "notblank", card: done.card ?? "ours" };
+        return fail(
+          done.error === "type"
+            ? "type"
+            : done.error === "full"
+              ? "full"
+              : done.error === "locked"
+                ? "locked"
+                : "memory",
+        );
       } catch {
         return fail("unknown");
       } finally {
@@ -299,7 +369,7 @@ export function HardwareConsole() {
     };
     setTagWriter(writer);
     return () => setTagWriter(null);
-  }, [link, sim, log, push, waitFor]);
+  }, [link, sim, log, push, waitFor, onBoardLine]);
 
   const connected = link === "connected";
   const canSend = connected || sim;
