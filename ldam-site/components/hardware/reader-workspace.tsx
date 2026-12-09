@@ -20,6 +20,7 @@ import { useAppStore } from "@/lib/store";
 import { useReaderStore, type ContactAlert } from "@/lib/reader-store";
 import { encryptProfile, decryptProfile, writeToTag, tagWriteErrorMessage, type DecryptResult } from "@/lib/services";
 import { fromB64 } from "@/lib/b64";
+import { playBeep } from "@/lib/beep";
 import { PillNav, type NavItem } from "@/components/app/ui/pill-nav";
 import { Toaster } from "@/components/app/ui/toast";
 import { PulsingRing } from "@/components/app/ui/pulsing-ring";
@@ -298,6 +299,10 @@ export function ReaderWorkspace({
   }, [scanned, uid, source, setLog]);
 
   const profile = scanned?.profile ?? null;
+
+  useEffect(() => {
+    if (step === "failed") playBeep(1, 300, 450); // low tone: verification failed
+  }, [step]);
 
   const waiting = (
     <Screen className="flex flex-col">

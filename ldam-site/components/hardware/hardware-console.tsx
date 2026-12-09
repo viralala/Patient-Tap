@@ -19,6 +19,7 @@ import { ReaderWorkspace, type PayloadState } from "./reader-workspace";
 import { setTagWriter, encryptProfile, type TagWriteResult, type TagWriteError } from "@/lib/services";
 import { demoPatients, DEMO_CARD_LINKS } from "@/lib/mock-data";
 import { toB64 } from "@/lib/b64";
+import { playBeep, setSoundEnabled } from "@/lib/beep";
 import { useToast } from "@/components/app/ui/toast";
 import { LogPanel, type LogEntry } from "./log-panel";
 
@@ -70,6 +71,7 @@ export function HardwareConsole() {
   const [code, setCode] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [payload, setPayload] = useState<PayloadState | null>(null);
+  const [sound, setSound] = useState(true);
 
   const client = useRef<SerialClient | null>(null);
   const nextId = useRef(1);
@@ -104,6 +106,7 @@ export function HardwareConsole() {
       else if (p.kind === "tap") {
         lastUid.current = p.tap.uid;
         if (writing.current) return; // the tap that goes with a card write is not a new patient
+        playBeep(p.tap.known ? 1 : 2); // same pattern as the board: one beep known, two unknown
         const seq = tapSeq.current++;
         assembler.current = new PayloadAssembler();
         setPayload({ seq, status: "pending" });
@@ -226,6 +229,8 @@ export function HardwareConsole() {
   };
 
   const send = async (cmd: string) => {
+    if (cmd === "BEEP") playBeep(1);
+    else if (cmd === "BEEP2") playBeep(2);
     if (sim) {
       log("tx", cmd, true);
       const reply = (t: string) =>
@@ -419,7 +424,22 @@ export function HardwareConsole() {
 
       {/* Controls */}
       <div className="rounded-[18px] border border-bone/15 p-5 md:p-6">
-        <h3 className="label text-bone/60">Send to the board</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="label text-bone/60">Send to the board</h3>
+          <label className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-btn border border-bone/20 px-4">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-[#FFE927]"
+              checked={sound}
+              onChange={(e) => {
+                setSound(e.target.checked);
+                setSoundEnabled(e.target.checked);
+                if (e.target.checked) playBeep(1);
+              }}
+            />
+            <span className="label text-bone/80">Browser sound</span>
+          </label>
+        </div>
         <div className="mt-4 flex flex-wrap gap-3">
           {["BEEP", "BEEP2", "PING", "STATUS"].map((c) => (
             <button key={c} type="button" className={btn} disabled={!canSend} onClick={() => void send(c)}>

@@ -206,8 +206,8 @@ uint8_t cmdLen = 0;
 
 void runCommand(const char* c) {
   if (strcmp(c, "PING") == 0) Serial.println(F("PONG"));
-  else if (strcmp(c, "BEEP") == 0) beep(120);
-  else if (strcmp(c, "BEEP2") == 0) { beep(70); delay(70); beep(70); }
+  else if (strcmp(c, "BEEP") == 0) { Serial.println(F("OK beep")); beep(300); }
+  else if (strcmp(c, "BEEP2") == 0) { Serial.println(F("OK beep2")); beep(150); delay(120); beep(150); }
   else if (strcmp(c, "STATUS") == 0) printReady();
   else if (strncmp(c, "CODE ", 5) == 0 && c[5] >= '0' && c[5] <= '7' && c[6] == '\0') {
     showCode(c[5] - '0');
