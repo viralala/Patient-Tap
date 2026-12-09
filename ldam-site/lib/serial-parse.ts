@@ -32,6 +32,9 @@ export type ParsedLine =
   | { kind: "wrote"; ok: true; bytes: number }
   | { kind: "wrote"; ok: false; error: WriteError; card?: CardHeld }
   | { kind: "alarm"; alarm: AlarmKind }
+  | { kind: "erase-ack" }
+  | { kind: "erased"; ok: true }
+  | { kind: "erased"; ok: false; error: "type" | "locked" | "write" | "verify" }
   | { kind: "pong" }
   | { kind: "ack"; code: number }
   | { kind: "error"; text: string }
@@ -99,6 +102,10 @@ export function parseLine(line: string): ParsedLine {
     const base = { kind: "wrote" as const, ok: false as const, error: we[1] as WriteError };
     return we[2] ? { ...base, card: we[2] as CardHeld } : base;
   }
+  if (t === "OK erase") return { kind: "erase-ack" };
+  if (t === "ERASED ok") return { kind: "erased", ok: true };
+  const er = /^ERASED err=(type|locked|write|verify)$/.exec(t);
+  if (er) return { kind: "erased", ok: false, error: er[1] as "type" | "locked" | "write" | "verify" };
   const al = /^ALARM (wrong|corrupt|locked|memory|warn)$/.exec(t);
   if (al) return { kind: "alarm", alarm: al[1] as AlarmKind };
   if (t === "PONG") return { kind: "pong" };

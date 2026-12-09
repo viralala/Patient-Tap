@@ -66,3 +66,11 @@ for (const a of ["wrong", "corrupt", "locked", "memory", "warn"])
   assert.deepEqual(parseLine(`ALARM ${a}`), { kind: "alarm", alarm: a });
 assert.equal(parseLine("ALARM nope").kind, "other");
 console.log("serial-parse card-problem checks passed");
+
+// --- erase ---
+assert.deepEqual(parseLine("OK erase"), { kind: "erase-ack" });
+assert.equal(parseLine("OK erase cancel").kind, "other");
+assert.deepEqual(parseLine("ERASED ok"), { kind: "erased", ok: true });
+assert.deepEqual(parseLine("ERASED err=locked"), { kind: "erased", ok: false, error: "locked" });
+assert.equal(parseLine("ERASED err=bogus").kind, "other");
+console.log("serial-parse erase checks passed");

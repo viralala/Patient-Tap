@@ -14,6 +14,8 @@ export {
 export {
   writeToTag,
   setTagWriter,
+  setTagEraser,
+  eraseTag,
   readFromTag,
   nfcMode,
   estimateEncodedBytes,
@@ -26,4 +28,5 @@ export {
   type TagWriteError,
   type TagWriteResult,
   type TagWriter,
+  type TagEraser,
 } from "./nfc";

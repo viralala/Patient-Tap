@@ -18,6 +18,7 @@ import { Decoder } from "./decoder";
 import { ReaderWorkspace, type PayloadState } from "./reader-workspace";
 import {
   setTagWriter,
+  setTagEraser,
   encryptProfile,
   type TagWriteResult,
   type TagWriteError,
@@ -62,8 +63,8 @@ const now = () => new Date().toLocaleTimeString("en-GB");
 type SimKind = "blank" | "ours" | "corrupt" | "locked" | "type";
 
 /** What a simulated card holds right now. */
-function simKind(uid: string, written: Record<string, Uint8Array>): SimKind {
-  if (written[uid]) return "ours";
+function simKind(uid: string, written: Record<string, Uint8Array | null>): SimKind {
+  if (uid in written) return written[uid] ? "ours" : "blank"; // null: erased in this session
   const faulty = SIM_FAULTY[uid];
   if (faulty) return faulty;
   return DEMO_CARD_LINKS[uid] ? "ours" : "blank";
@@ -107,7 +108,7 @@ export function HardwareConsole() {
   const waiters = useRef<Waiter[]>([]);
   const writing = useRef(false);
   const lastUid = useRef<string | null>(null);
-  const simCards = useRef<Record<string, Uint8Array>>({});
+  const simCards = useRef<Record<string, Uint8Array | null>>({});
   const tapBeep = useRef<number | null>(null);
   const push = useToast((s) => s.push);
   const simTimers = useRef<number[]>([]);
@@ -367,8 +368,58 @@ export function HardwareConsole() {
         writing.current = false;
       }
     };
+    const eraser = async (): Promise<TagWriteResult> => {
+      if (sim) {
+        await new Promise((r) => setTimeout(r, 1200));
+        const uid = lastUid.current;
+        if (!uid) return { ok: false, error: "notag" };
+        const kind = simKind(uid, simCards.current);
+        const emit = (l: string) => onBoardLine(l, true);
+        if (kind === "type") {
+          emit("ERASED err=type");
+          emit("ALARM wrong");
+          return { ok: false, error: "type" };
+        }
+        if (kind === "locked") {
+          emit("ERASED err=locked");
+          emit("ALARM locked");
+          return { ok: false, error: "locked" };
+        }
+        simCards.current[uid] = null;
+        emit("ERASED ok");
+        playBeep(1);
+        log("sys", `Erased the simulated card ${uid}.`, true);
+        return { ok: true, error: null };
+      }
+      const c = client.current;
+      if (!c) return { ok: false, error: "unknown" };
+      writing.current = true;
+      try {
+        const erased = waitFor((p) => p.kind === "erased", 20000); // register first: a card already on the reader is erased at once
+        const w = waitFor((p) => p.kind === "erase-ack", 2500);
+        await c.write("ERASE");
+        const ack = await w;
+        if (!ack || ack.kind !== "erase-ack") return { ok: false, error: "unknown" };
+        push("Hold the card on the reader now.");
+        const done = await erased;
+        if (!done || done.kind !== "erased") {
+          await c.write("ERASE cancel").catch(() => {});
+          return { ok: false, error: "notag" };
+        }
+        if (done.ok) return { ok: true, error: null };
+        return { ok: false, error: done.error === "type" ? "type" : done.error === "locked" ? "locked" : "memory" };
+      } catch {
+        return { ok: false, error: "unknown" };
+      } finally {
+        writing.current = false;
+      }
+    };
     setTagWriter(writer);
-    return () => setTagWriter(null);
+    setTagEraser(eraser);
+    return () => {
+      setTagWriter(null);
+      setTagEraser(null);
+    };
   }, [link, sim, log, push, waitFor, onBoardLine]);
 
   const connected = link === "connected";

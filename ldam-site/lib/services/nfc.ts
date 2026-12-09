@@ -99,11 +99,11 @@ export type CardHeld = "ours" | "other" | "corrupt";
 export function notBlankMessage(card: CardHeld | undefined): string {
   switch (card) {
     case "corrupt":
-      return "Warning: this card holds damaged (corrupted) data. Writing replaces it. Use a fresh card if you are unsure.";
+      return "Warning: this card holds damaged (corrupted) data. Erase it before writing a new record.";
     case "other":
-      return "Warning: this card is not empty. It holds other data, not a Patient-Tap record. Writing replaces it.";
+      return "Warning: this card is not empty. It holds other data, not a Patient-Tap record. Erase it before writing a new record.";
     default:
-      return "Warning: this card is not empty. It already holds a Patient-Tap record. Writing replaces it.";
+      return "Warning: this card is not empty. It already holds a Patient-Tap record. Erase it before writing a new record.";
   }
 }
 
@@ -177,6 +177,32 @@ let customWriter: TagWriter | null = null;
 /** Route writeToTag through another device while it is set. Pass null to restore the default. */
 export function setTagWriter(w: TagWriter | null): void {
   customWriter = w;
+}
+
+/** A replacement card eraser, for example the Arduino reader on /hardware. */
+export type TagEraser = () => Promise<TagWriteResult>;
+let customEraser: TagEraser | null = null;
+
+export function setTagEraser(e: TagEraser | null): void {
+  customEraser = e;
+}
+
+/** Erase the card: remove the record and leave an empty NDEF message. */
+export async function eraseTag(): Promise<TagWriteResult> {
+  if (customEraser) return customEraser();
+  const Ctor = ndefCtor();
+  if (!Ctor) {
+    await sleep(WRITE_LATENCY);
+    simulatedCard = null;
+    return { ok: true, error: null };
+  }
+  try {
+    await new Ctor().write({ records: [{ recordType: "empty" }] } as never, { overwrite: true });
+    return { ok: true, error: null };
+  } catch (e) {
+    const name = (e as { name?: string } | null)?.name;
+    return { ok: false, error: name === "NetworkError" ? "moved" : "unknown" };
+  }
 }
 
 /** Write encrypted bytes to the card. */

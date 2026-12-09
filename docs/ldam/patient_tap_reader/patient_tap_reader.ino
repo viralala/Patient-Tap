@@ -17,6 +17,9 @@
 //                     or WROTE err=type|full|write|verify|locked|notblank [card=ours|other|corrupt]
 //   WRITE arm force-> same, but overwrites a card that is not blank (the website asks first)
 //   WRITE cancel   -> OK cancel
+// Erasing a card (the website never overwrites a card that is not blank; erase it first):
+//   ERASE          -> OK erase, then hold a card: ERASED ok  or  ERASED err=type|locked|write|verify
+//   ERASE cancel   -> OK erase cancel
 //
 // Card problems sound on the buzzer and are announced as "ALARM <kind>":
 //   wrong   3 short   not an NTAG215 / not NDEF formatted / not a Patient-Tap card
@@ -141,7 +144,7 @@ uint8_t scanCard(bool stream) {
 // ---- Writing a card (host sends the Base64 payload, we wrap it as NDEF) -----
 uint8_t wbuf[NDEF_MAX];                                // the NDEF message: record header, type, payload
 uint16_t wlen = 0, wpos = 0, wpayload = 0;
-bool wPrepared = false, wArmed = false, wForce = false;
+bool wPrepared = false, wArmed = false, wForce = false, eArmed = false;
 const char* wSeen = "";                                // what a non-blank card held: ours, other or corrupt
 const uint8_t W_OK = 0, W_TYPE = 1, W_FULL = 2, W_WRITE = 3, W_VERIFY = 4, W_LOCKED = 5, W_NOTBLANK = 6;
 
@@ -202,6 +205,30 @@ uint8_t writeCard() {
   rdStart(4);
   for (uint16_t i = 0; i < pages * 4; i++) { int b = rdByte(); if (b < 0 || (uint8_t)b != tlvByte(i)) return W_VERIFY; }
   return W_OK;
+}
+
+// Clears the card: every user page is zeroed and page 4 gets an empty NDEF message (03 00 FE).
+const uint8_t E_OK = 0, E_TYPE = 1, E_LOCKED = 2, E_WRITE = 3, E_VERIFY = 4;
+
+uint8_t eraseCard() {
+  if (rfid.PICC_GetType(rfid.uid.sak) != MFRC522::PICC_TYPE_MIFARE_UL) return E_TYPE;
+  uint8_t seen = scanCard(false);
+  if (seen == C_NOFMT) return E_TYPE;
+  if (seen == C_LOCKED) return E_LOCKED;
+  if (seen == C_IO) return E_WRITE;
+  for (uint8_t p = 4; p <= LAST_READ_PAGE + 3; p++) {  // pages 4..127; the CC and lock bytes are never touched
+    byte quad[4] = {0, 0, 0, 0};
+    if (p == 4) { quad[0] = 0x03; quad[2] = 0xFE; }
+    byte st = rfid.MIFARE_Ultralight_Write(p, quad, 4);
+    if (st != MFRC522::STATUS_OK) return st == MFRC522::STATUS_MIFARE_NACK ? E_LOCKED : E_WRITE;
+  }
+  rdStart(4);
+  for (uint16_t i = 0; i < (LAST_READ_PAGE - 4 + 4) * 4; i++) {
+    int b = rdByte();
+    uint8_t want = (i == 0) ? 0x03 : (i == 2) ? 0xFE : 0x00;
+    if (b < 0 || (uint8_t)b != want) return E_VERIFY;
+  }
+  return E_OK;
 }
 
 // Demo patients only: no real data. Replace the UIDs with your tags' (read them from the serial line).
@@ -268,6 +295,8 @@ void runCommand(const char* c) {
     showCode(c[5] - '0');
     Serial.print(F("OK code=")); Serial.println(c[5]);
   }
+  else if (strcmp(c, "ERASE") == 0) { eArmed = true; wArmed = wPrepared = false; Serial.println(F("OK erase")); }
+  else if (strcmp(c, "ERASE cancel") == 0) { eArmed = false; Serial.println(F("OK erase cancel")); }
   else if (strncmp(c, "WRITE ", 6) == 0) {
     const char* a = c + 6;
     if (strcmp(a, "arm") == 0 || strcmp(a, "arm force") == 0) {
@@ -334,9 +363,22 @@ void loop() {
     Serial.println(F(" known=0"));
   }
 
-  bool wasWrite = wArmed;
+  bool wasWrite = wArmed || eArmed;
   int8_t problem = -1;                                 // the alarm to sound, if the card has a problem
-  if (wArmed) {                                        // the website asked to write this card
+  if (eArmed) {                                        // the website asked to erase this card
+    uint8_t r = eraseCard();
+    eArmed = false;
+    if (r == E_OK) { Serial.println(F("ERASED ok")); beep(120); }
+    else {
+      Serial.print(F("ERASED err="));
+      switch (r) {
+        case E_TYPE:   Serial.println(F("type"));   problem = A_WRONG;  break;
+        case E_LOCKED: Serial.println(F("locked")); problem = A_LOCKED; break;
+        case E_VERIFY: Serial.println(F("verify")); problem = A_MEMORY; break;
+        default:       Serial.println(F("write"));  problem = A_MEMORY; break;
+      }
+    }
+  } else if (wArmed) {                                 // the website asked to write this card
     uint8_t r = writeCard();
     wArmed = wPrepared = false;
     if (r == W_OK) { Serial.print(F("WROTE ok bytes=")); Serial.println(wlen); beep(120); }

@@ -24,7 +24,7 @@ const ALARMS: { pattern: string; name: string; when: string }[] = [
   { pattern: "1 long, 2 short", name: "Corrupted card", when: "The data on the card is damaged." },
   { pattern: "2 long", name: "Restricted card", when: "The card is read- or write-protected." },
   { pattern: "short, long, short", name: "Memory problem", when: "The record does not fit, or the write or read-back check failed." },
-  { pattern: "2 medium", name: "Card not empty", when: "Writing would replace data. The page asks you to confirm first." },
+  { pattern: "2 medium", name: "Card not empty", when: "The write is refused and nothing changes. Erase the card first." },
 ];
 
 export default function HardwarePage() {
@@ -60,7 +60,7 @@ export default function HardwarePage() {
               </ol>
               <p className="label mt-8 text-bone/50">Commands</p>
               <p className="mt-2 font-mono text-sm leading-7 text-bone/70">
-                PING, BEEP, BEEP2, CODE 0 to 7, STATUS, and WRITE with D chunks to write a card (WRITE arm force replaces a card that is not blank). One per line, 115200 baud. After each tap on an NTAG215 the board streams the card payload as PAYLOAD and DATA lines.
+                PING, BEEP, BEEP2, CODE 0 to 7, STATUS, and WRITE with D chunks to write a card and ERASE to clear a card. A card that is not blank is never overwritten: erase it first. One per line, 115200 baud. After each tap on an NTAG215 the board streams the card payload as PAYLOAD and DATA lines.
               </p>
             </div>
             <div className="lg:col-span-2" aria-labelledby="card-alarms">

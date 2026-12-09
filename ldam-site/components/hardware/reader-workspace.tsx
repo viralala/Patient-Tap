@@ -5,6 +5,7 @@ import {
   BellRing,
   ClipboardPlus,
   Copy,
+  Eraser,
   FilePlus2,
   Nfc,
   Pencil,
@@ -25,6 +26,7 @@ import {
   encryptProfile,
   decryptProfile,
   writeToTag,
+  eraseTag,
   tagWriteErrorMessage,
   notBlankMessage,
   type DecryptResult,
@@ -305,7 +307,20 @@ export function ReaderWorkspace({
     }
   };
 
-  const writeCard = async (force = false) => {
+  const eraseCard = async () => {
+    setWriteBusy(true);
+    setNeedsOverwrite(false);
+    setWriteMsg({ tone: "info", text: "Hold the card you want to erase on the reader." });
+    const r = await eraseTag();
+    setWriteMsg(
+      r.ok
+        ? { tone: "ok", text: "Card erased. It is empty now." }
+        : { tone: "bad", text: r.error ? tagWriteErrorMessage(r.error) : "Erase failed." },
+    );
+    setWriteBusy(false);
+  };
+
+  const writeCard = async () => {
     const p = byId(writePick);
     if (!p) return;
     setWriteBusy(true);
@@ -313,11 +328,11 @@ export function ReaderWorkspace({
     setWriteMsg({ tone: "info", text: "Hold a blank or NTAG215 card on the reader." });
     try {
       const bytes = await encryptProfile(p);
-      const r = await writeToTag(bytes, { overwrite: force });
+      const r = await writeToTag(bytes);
       if (r.ok) setWriteMsg({ tone: "ok", text: `Wrote ${p.name} to the card. Tap it to read it back.` });
       else if (r.error === "notblank") {
         setNeedsOverwrite(true);
-        setWriteMsg({ tone: "warn", text: `${notBlankMessage(r.card)} Nothing was written.` });
+        setWriteMsg({ tone: "warn", text: `${notBlankMessage(r.card)} Nothing was written. A card that holds data is never overwritten.` });
       } else setWriteMsg({ tone: "bad", text: r.error ? tagWriteErrorMessage(r.error) : "Write failed." });
     } catch {
       setWriteMsg({ tone: "bad", text: tagWriteErrorMessage("crypto") });
@@ -638,6 +653,14 @@ export function ReaderWorkspace({
             >
               {writeBusy ? "Waiting for card..." : "Write to card"}
             </button>
+            <button
+              type="button"
+              disabled={writeBusy || !canWrite}
+              onClick={() => void eraseCard()}
+              className="label inline-flex min-h-[44px] items-center gap-2 rounded-btn border border-scarlet px-4 text-bone transition-colors hover:bg-scarlet/20 disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <Eraser className="h-4 w-4" /> Erase card
+            </button>
           </div>
           {!canWrite && (
             <p className="mt-3 font-serif text-sm text-bone/50">Connect the board or switch on the demo first.</p>
@@ -658,10 +681,10 @@ export function ReaderWorkspace({
               <button
                 type="button"
                 disabled={writeBusy}
-                onClick={() => void writeCard(true)}
+                onClick={() => void eraseCard()}
                 className="label min-h-[44px] rounded-btn border border-scarlet px-4 text-bone transition-colors hover:bg-scarlet/20 disabled:opacity-35"
               >
-                Overwrite the card
+                Erase the card
               </button>
               <button
                 type="button"

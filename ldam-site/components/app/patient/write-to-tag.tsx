@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Nfc, Lock, Check, AlertTriangle, RotateCcw } from "lucide-react";
+import { Nfc, Lock, Check, AlertTriangle, RotateCcw, Eraser } from "lucide-react";
 import { useAppStore } from "@/lib/store";
 import {
   encryptProfile,
   writeToTag,
+  eraseTag,
   nfcMode,
   estimateEncodedBytes,
   tagWriteErrorMessage,
@@ -21,7 +22,7 @@ import { Screen, ScreenHeader } from "@/components/app/ui/screen";
 import { PulsingRing } from "@/components/app/ui/pulsing-ring";
 import { ActionButton } from "@/components/app/ui/action-button";
 
-type Status = "ready" | "encrypting" | "writing" | "success" | "warn" | "error";
+type Status = "ready" | "encrypting" | "writing" | "erasing" | "erased" | "success" | "warn" | "error";
 
 const ERROR_TITLE: Partial<Record<TagWriteError, string>> = {
   type: "Incorrect card",
@@ -40,7 +41,18 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
   const [held, setHeld] = useState<CardHeld | undefined>(undefined);
   useEffect(() => setMode(nfcMode()), []);
 
-  const run = async (overwrite = false) => {
+  const erase = async () => {
+    setError(null);
+    setStatus("erasing");
+    const res = await eraseTag();
+    if (res.ok) setStatus("erased");
+    else {
+      setError(res.error);
+      setStatus("error");
+    }
+  };
+
+  const run = async () => {
     setError(null);
     setStatus("encrypting");
     let encoded: Uint8Array;
@@ -53,7 +65,7 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
     }
     setBytes(encoded.length);
     setStatus("writing");
-    const res = await writeToTag(encoded, { overwrite });
+    const res = await writeToTag(encoded);
     if (res.ok) setStatus("success");
     else if (res.error === "notblank") {
       setHeld(res.card);
@@ -64,7 +76,7 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
     }
   };
 
-  const busy = status === "encrypting" || status === "writing";
+  const busy = status === "encrypting" || status === "writing" || status === "erasing";
   const fill = clamp(estimateEncodedBytes(profile) / TAG_CAPACITY_BYTES, 0, 1);
 
   return (
@@ -135,6 +147,26 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
           </>
         )}
 
+        {status === "erasing" && (
+          <>
+            <PulsingRing icon={Nfc} />
+            <h2 className="mt-6 font-display text-xl font-semibold text-ink">
+              {mode === "reader" ? "Hold the card on the reader…" : "Erasing the card…"}
+            </h2>
+            <p className="mt-2 max-w-xs text-sm text-ink/55">Everything on the card is being removed.</p>
+          </>
+        )}
+
+        {status === "erased" && (
+          <>
+            <div className="grid h-28 w-28 place-items-center rounded-full bg-signal/15 text-signal-deep">
+              <Check className="h-14 w-14" strokeWidth={2.4} />
+            </div>
+            <h2 className="mt-6 font-display text-xl font-semibold text-ink">Card erased</h2>
+            <p className="mt-2 max-w-xs text-sm text-ink/55">The card is empty now. You can write a record to it.</p>
+          </>
+        )}
+
         {status === "success" && (
           <>
             <div className="grid h-28 w-28 place-items-center rounded-full bg-signal/15 text-signal-deep">
@@ -160,7 +192,7 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
               {notBlankMessage(held)}
             </p>
             <p className="mt-3 max-w-xs text-xs text-ink/50">
-              Nothing was written. Keep the same card on the reader if you overwrite it.
+              Nothing was written. A card that holds data is never overwritten. Erase it first.
             </p>
           </>
         )}
@@ -182,9 +214,21 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
 
       <div className="space-y-3">
         {status === "ready" && (
-          <ActionButton onClick={() => void run()} icon={Nfc}>
-            Encrypt &amp; write
-          </ActionButton>
+          <>
+            <ActionButton onClick={() => void run()} icon={Nfc}>
+              Encrypt &amp; write
+            </ActionButton>
+            <ActionButton onClick={() => void erase()} variant="ghost" icon={Eraser}>
+              Erase card
+            </ActionButton>
+          </>
+        )}
+        {status === "erased" && (
+          <>
+            <ActionButton onClick={() => setStatus("ready")} icon={Nfc}>
+              Write a record
+            </ActionButton>
+          </>
         )}
         {busy && (
           <ActionButton disabled variant="ghost">
@@ -201,8 +245,8 @@ export function WriteToTag({ onDone }: { onDone: () => void }) {
         )}
         {status === "warn" && (
           <>
-            <ActionButton onClick={() => void run(true)} variant="critical" icon={Nfc}>
-              Overwrite the card
+            <ActionButton onClick={() => void erase()} variant="critical" icon={Eraser}>
+              Erase the card
             </ActionButton>
             <ActionButton onClick={() => setStatus("ready")} variant="ghost">
               Cancel
