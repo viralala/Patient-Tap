@@ -1,6 +1,6 @@
 /** Run with: node --experimental-strip-types lib/serial-parse.check.mjs */
 import assert from "node:assert/strict";
-import { parseLine, parseReady, parseTap, splitLines } from "./serial-parse.ts";
+import { PayloadAssembler, parseLine, parseReady, parseTap, splitLines } from "./serial-parse.ts";
 
 assert.deepEqual(parseReady("READY mux=ok nfc=ok"), { mux: "ok", nfc: "ok" });
 assert.deepEqual(parseReady("READY mux=FAIL nfc=ok"), { mux: "fail", nfc: "ok" });
@@ -31,3 +31,26 @@ r = splitLines(r.rest, "c=ok\r\nTAP uid=AA known=0\n\nPO");
 assert.deepEqual(r, { lines: ["READY mux=ok nfc=ok", "TAP uid=AA known=0"], rest: "PO" });
 
 console.log("serial-parse checks passed");
+
+// --- card payload and write protocol ---
+assert.deepEqual(parseLine("PAYLOAD len=380"), { kind: "payload-start", len: 380 });
+assert.deepEqual(parseLine("DATA QUJD+/=="), { kind: "payload-data", chunk: "QUJD+/==" });
+assert.equal(parseLine("PAYLOAD end").kind, "payload-end");
+assert.deepEqual(parseLine("PAYLOAD err=type"), { kind: "payload-err", error: "type" });
+assert.equal(parseLine("PAYLOAD err=bogus").kind, "other");
+assert.deepEqual(parseLine("OK write len=380"), { kind: "write-ack", step: "len" });
+assert.deepEqual(parseLine("OK d"), { kind: "write-ack", step: "chunk" });
+assert.deepEqual(parseLine("OK armed"), { kind: "write-ack", step: "armed" });
+assert.deepEqual(parseLine("WROTE ok bytes=411"), { kind: "wrote", ok: true, bytes: 411 });
+assert.deepEqual(parseLine("WROTE err=verify"), { kind: "wrote", ok: false, error: "verify" });
+assert.deepEqual(parseLine("OK code=5"), { kind: "ack", code: 5 });
+
+{
+  const a = new PayloadAssembler();
+  const feedAll = (lines) => { let r = null; for (const l of lines) { const x = a.feed(parseLine(l)); if (x) r = x; } return r; };
+  assert.deepEqual(feedAll(["PAYLOAD len=8", "DATA QUJD", "DATA REVG", "PAYLOAD end"]), { b64: "QUJDREVG" });
+  assert.deepEqual(feedAll(["PAYLOAD len=9", "DATA QUJD", "PAYLOAD end"]), { error: "short" });
+  assert.deepEqual(feedAll(["PAYLOAD err=nondef"]), { error: "nondef" });
+  assert.equal(feedAll(["DATA QUJD", "PAYLOAD end"]), null);
+}
+console.log("serial-parse.check ok");

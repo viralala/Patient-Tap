@@ -16,7 +16,7 @@ const STEPS = [
   "Wire the board as in the diagram below. The RC522 runs on 3.3V only.",
   "Upload the sketch to the Uno, then close the Serial Monitor.",
   "Plug the Uno into this computer by USB and press Connect.",
-  "Pick the Arduino port in the browser list. Use Chrome or Edge on a desktop.",
+  "Pick the Arduino port in the browser list. Use Chrome or Edge on a desktop. Tap an NTAG215 card that holds a Patient-Tap record, or write one with the panel on this page.",
 ];
 
 export default function HardwarePage() {
@@ -52,7 +52,7 @@ export default function HardwarePage() {
               </ol>
               <p className="label mt-8 text-bone/50">Commands</p>
               <p className="mt-2 font-mono text-sm leading-7 text-bone/70">
-                PING, BEEP, BEEP2, CODE 0 to 7, STATUS. One per line, 115200 baud.
+                PING, BEEP, BEEP2, CODE 0 to 7, STATUS, and WRITE with D chunks to write a card. One per line, 115200 baud. After each tap on an NTAG215 the board streams the card payload as PAYLOAD and DATA lines.
               </p>
             </div>
             <figure>

@@ -8,12 +8,18 @@ import {
   describeSerialError,
   isSerialSupported,
   parseLine,
+  PayloadAssembler,
+  type ParsedLine,
   type Health,
   type ReadyInfo,
   type TapInfo,
 } from "@/lib/serial";
 import { Decoder } from "./decoder";
-import { ReaderWorkspace } from "./reader-workspace";
+import { ReaderWorkspace, type PayloadState } from "./reader-workspace";
+import { setTagWriter, encryptProfile, type TagWriteResult, type TagWriteError } from "@/lib/services";
+import { demoPatients, DEMO_CARD_LINKS } from "@/lib/mock-data";
+import { toB64 } from "@/lib/b64";
+import { useToast } from "@/components/app/ui/toast";
 import { LogPanel, type LogEntry } from "./log-panel";
 
 type Link_ = "idle" | "connecting" | "connected";
@@ -23,12 +29,15 @@ const MAX_LINES = 200;
 const UNKNOWN_READY: ReadyInfo = { mux: "unknown", nfc: "unknown" };
 
 /** Same demo table as the firmware, plus one unknown card. */
-const SIM_TAPS: { label: string; line: string }[] = [
+const SIM_TAPS: { label: string; line: string; tamper?: boolean }[] = [
   { label: "Ishaan Demo (O-)", line: "TAP uid=DEADBEEF known=1 blood=O- code=0" },
   { label: "Alex Sample (A+)", line: "TAP uid=01020304 known=1 blood=A+ code=5" },
   { label: "Priya Demo (AB+)", line: "TAP uid=0A0B0C0D known=1 blood=AB+ code=7" },
   { label: "Unlinked card", line: "TAP uid=99887766 known=0" },
+  { label: "Tampered card (Priya)", line: "TAP uid=0A0B0C0D known=1 blood=AB+ code=7", tamper: true },
 ];
+
+type Waiter = { test: (p: ParsedLine) => boolean; resolve: (p: ParsedLine | null) => void; timer: number };
 
 const now = () => new Date().toLocaleTimeString("en-GB");
 
@@ -60,10 +69,17 @@ export function HardwareConsole() {
   const [lastTap, setLastTap] = useState<LastTap | null>(null);
   const [code, setCode] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [payload, setPayload] = useState<PayloadState | null>(null);
 
   const client = useRef<SerialClient | null>(null);
   const nextId = useRef(1);
   const tapSeq = useRef(1);
+  const assembler = useRef(new PayloadAssembler());
+  const waiters = useRef<Waiter[]>([]);
+  const writing = useRef(false);
+  const lastUid = useRef<string | null>(null);
+  const simCards = useRef<Record<string, Uint8Array>>({});
+  const push = useToast((s) => s.push);
   const simTimers = useRef<number[]>([]);
 
   useEffect(() => setSupported(isSerialSupported()), []);
@@ -77,13 +93,72 @@ export function HardwareConsole() {
     (text: string, simulated: boolean) => {
       log("rx", text, simulated);
       const p = parseLine(text);
+      for (const w of [...waiters.current]) {
+        if (w.test(p)) {
+          window.clearTimeout(w.timer);
+          waiters.current = waiters.current.filter((x) => x !== w);
+          w.resolve(p);
+        }
+      }
       if (p.kind === "ready") setReady(p.ready);
       else if (p.kind === "tap") {
-        setLastTap({ ...p.tap, time: now(), sim: simulated, seq: tapSeq.current++ });
+        lastUid.current = p.tap.uid;
+        if (writing.current) return; // the tap that goes with a card write is not a new patient
+        const seq = tapSeq.current++;
+        assembler.current = new PayloadAssembler();
+        setPayload({ seq, status: "pending" });
+        setLastTap({ ...p.tap, time: now(), sim: simulated, seq });
         if (p.tap.known && p.tap.code !== null) setCode(p.tap.code);
       } else if (p.kind === "ack") setCode(p.code);
+      else if (p.kind.startsWith("payload")) {
+        const r = assembler.current.feed(p);
+        const seq = tapSeq.current - 1;
+        if (r && "b64" in r) setPayload({ seq, status: "done", b64: r.b64 });
+        else if (r) setPayload({ seq, status: "error", error: r.error });
+      }
     },
     [log],
+  );
+
+  /** Pretend to be the board: a TAP line, then the payload block the sketch would stream. */
+  const simTap = useCallback(
+    async (line: string, tamper = false) => {
+      onBoardLine(line, true);
+      const uid = /uid=([0-9A-F]+)/i.exec(line)?.[1]?.toUpperCase() ?? "";
+      let bytes: Uint8Array | null = simCards.current[uid] ?? null;
+      if (!bytes) {
+        const id = DEMO_CARD_LINKS[uid];
+        const p = demoPatients().find((x) => x.patientId === id);
+        if (p) bytes = await encryptProfile(p);
+      }
+      const t = (fn: () => void, ms: number) => simTimers.current.push(window.setTimeout(fn, ms));
+      if (!bytes) return void t(() => onBoardLine("PAYLOAD err=nondef", true), 250);
+      const copy = bytes.slice();
+      if (tamper) copy[20] ^= 0x01;
+      const b64 = toB64(copy);
+      t(() => onBoardLine(`PAYLOAD len=${b64.length}`, true), 250);
+      for (let i = 0, k = 0; i < b64.length; i += 48, k++) {
+        t(() => onBoardLine(`DATA ${b64.slice(i, i + 48)}`, true), 300 + k * 20);
+      }
+      t(() => onBoardLine("PAYLOAD end", true), 300 + Math.ceil(b64.length / 48) * 20);
+    },
+    [onBoardLine],
+  );
+
+  const waitFor = useCallback(
+    (test: (p: ParsedLine) => boolean, ms: number) =>
+      new Promise<ParsedLine | null>((resolve) => {
+        const w: Waiter = {
+          test: (p) => test(p) || p.kind === "error",
+          resolve,
+          timer: window.setTimeout(() => {
+            waiters.current = waiters.current.filter((x) => x !== w);
+            resolve(null);
+          }, ms),
+        };
+        waiters.current.push(w);
+      }),
+    [],
   );
 
   const stopSim = useCallback(() => {
@@ -170,6 +245,57 @@ export function HardwareConsole() {
     }
   };
 
+  // Card writes from the app screens go to the board (or to a simulated card in demo mode).
+  useEffect(() => {
+    const real = link === "connected" && !sim;
+    if (!sim && !real) return;
+    const writer = async (bytes: Uint8Array): Promise<TagWriteResult> => {
+      if (sim) {
+        await new Promise((r) => setTimeout(r, 1200));
+        const uid = lastUid.current;
+        if (!uid) return { ok: false, error: "notag" };
+        simCards.current[uid] = bytes.slice();
+        log("sys", `Wrote ${bytes.length} bytes to the simulated card ${uid}.`, true);
+        return { ok: true, error: null };
+      }
+      const c = client.current;
+      if (!c) return { ok: false, error: "unknown" };
+      const fail = (error: TagWriteError): TagWriteResult => ({ ok: false, error });
+      const step = async (cmd: string, test: (p: ParsedLine) => boolean, ms: number) => {
+        const w = waitFor(test, ms);
+        await c.write(cmd);
+        return w;
+      };
+      writing.current = true;
+      try {
+        const b64 = toB64(bytes);
+        const a = await step(`WRITE ${b64.length}`, (p) => p.kind === "write-ack" && p.step === "len", 2500);
+        if (!a || a.kind !== "write-ack") return fail("full");
+        for (let i = 0; i < b64.length; i += 48) {
+          const k = await step(`D ${b64.slice(i, i + 48)}`, (p) => p.kind === "write-ack" && p.step === "chunk", 2500);
+          if (!k || k.kind !== "write-ack") return fail("unknown");
+        }
+        const wrote = waitFor((p) => p.kind === "wrote", 20000); // register first: a card already on the reader is written at once
+        const armed = await step("WRITE arm", (p) => p.kind === "write-ack" && p.step === "armed", 2500);
+        if (!armed || armed.kind !== "write-ack") return fail("unknown");
+        push("Hold the card on the reader now.");
+        const done = await wrote;
+        if (!done || done.kind !== "wrote") {
+          await c.write("WRITE cancel").catch(() => {});
+          return fail("notag");
+        }
+        if (done.ok) return { ok: true, error: null };
+        return fail(done.error === "type" ? "type" : done.error === "full" ? "full" : "moved");
+      } catch {
+        return fail("unknown");
+      } finally {
+        writing.current = false;
+      }
+    };
+    setTagWriter(writer);
+    return () => setTagWriter(null);
+  }, [link, sim, log, push, waitFor]);
+
   const connected = link === "connected";
   const canSend = connected || sim;
 
@@ -249,7 +375,7 @@ export function HardwareConsole() {
           <p className="label text-lemon">Simulated taps. No board, no card.</p>
           <div className="mt-4 flex flex-wrap gap-3">
             {SIM_TAPS.map((t) => (
-              <button key={t.line} type="button" className={btn} onClick={() => onBoardLine(t.line, true)}>
+              <button key={t.label} type="button" className={btn} onClick={() => void simTap(t.line, t.tamper)}>
                 {t.label}
               </button>
             ))}
@@ -257,7 +383,7 @@ export function HardwareConsole() {
         </div>
       )}
 
-      <ReaderWorkspace tap={lastTap} canSend={connected} onSend={(c) => void send(c)} />
+      <ReaderWorkspace tap={lastTap} payload={payload} canSend={connected} canWrite={connected || sim} onSend={(c) => void send(c)} />
 
       <div className="grid gap-6 lg:grid-cols-[1.35fr_1fr]">
         <LogPanel lines={lines} onClear={() => setLines([])} />

@@ -80,7 +80,7 @@ export function estimateEncodedBytes(profile: PatientProfile): number {
 /* -------------------------------------------------------------------------- */
 
 /** Why a write failed. Drives specific copy on the write screen. */
-export type TagWriteError = "moved" | "full" | "crypto" | "unknown";
+export type TagWriteError = "moved" | "full" | "crypto" | "notag" | "type" | "unknown";
 
 export function tagWriteErrorMessage(e: TagWriteError): string {
   switch (e) {
@@ -88,6 +88,10 @@ export function tagWriteErrorMessage(e: TagWriteError): string {
       return "Card moved. Hold the phone steady on the card and try again.";
     case "full":
       return "Card full. Remove old treatment-log entries to free space.";
+    case "notag":
+      return "No card was held on the reader in time. Tap the card on the RC522 and try again.";
+    case "type":
+      return "This card cannot hold a Patient-Tap record. Use an NTAG215 card.";
     case "crypto":
       return "Encryption needs HTTPS or localhost. Open this page over a secure connection.";
     default:
@@ -128,11 +132,21 @@ let simulatedCard: Uint8Array | null = null;
 /* Write                                                                      */
 /* -------------------------------------------------------------------------- */
 
+/** A replacement card writer, for example the Arduino reader on /hardware. */
+export type TagWriter = (bytes: Uint8Array) => Promise<TagWriteResult>;
+let customWriter: TagWriter | null = null;
+
+/** Route writeToTag through another device while it is set. Pass null to restore the default. */
+export function setTagWriter(w: TagWriter | null): void {
+  customWriter = w;
+}
+
 /** Write encrypted bytes to the card. */
 export async function writeToTag(bytes: Uint8Array): Promise<TagWriteResult> {
   if (ndefMessageBytes(bytes.length) > TAG_CAPACITY_BYTES) {
     return { ok: false, error: "full" };
   }
+  if (customWriter) return customWriter(bytes);
 
   const Ctor = ndefCtor();
   if (!Ctor) {

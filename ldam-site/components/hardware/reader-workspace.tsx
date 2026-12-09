@@ -18,7 +18,8 @@ import { hasAllergies, type PatientProfile } from "@/lib/models";
 import { DEMO_CARD_LINKS, demoPatients } from "@/lib/mock-data";
 import { useAppStore } from "@/lib/store";
 import { useReaderStore, type ContactAlert } from "@/lib/reader-store";
-import { encryptProfile, decryptProfile } from "@/lib/services";
+import { encryptProfile, decryptProfile, writeToTag, tagWriteErrorMessage, type DecryptResult } from "@/lib/services";
+import { fromB64 } from "@/lib/b64";
 import { PillNav, type NavItem } from "@/components/app/ui/pill-nav";
 import { Toaster } from "@/components/app/ui/toast";
 import { PulsingRing } from "@/components/app/ui/pulsing-ring";
@@ -30,6 +31,25 @@ import { TreatmentLog } from "@/components/app/responder/treatment-log";
 
 export type WorkspaceTap = TapInfo & { seq: number; time: string; sim: boolean };
 
+/** What the board streamed after a tap: the card's Base64 payload, or why there is none. */
+export type PayloadState = {
+  seq: number;
+  status: "pending" | "done" | "error";
+  b64?: string;
+  error?: string;
+};
+
+type Source = "card" | "uid";
+
+const FALLBACK_WHY: Record<string, string> = {
+  type: "This card is not an NTAG, for example a MIFARE Classic card, so it cannot hold the payload.",
+  nondef: "The card holds no NDEF data yet.",
+  norec: "The card has no Patient-Tap record.",
+  read: "The board could not read the card memory.",
+  short: "The payload arrived incomplete.",
+  timeout: "The board sent no payload. The Uno may run an older sketch.",
+};
+
 const NAV: NavItem[] = [
   { key: "record", label: "Record", icon: ScanLine },
   { key: "add", label: "Add entry", icon: ClipboardPlus },
@@ -38,11 +58,14 @@ const NAV: NavItem[] = [
 
 type Step = "idle" | "uid" | "match" | "verify" | "done" | "nomatch" | "failed";
 
-const STEPS: { key: Exclude<Step, "idle" | "nomatch" | "failed">; label: string }[] = [
-  { key: "uid", label: "UID read by the RC522" },
-  { key: "match", label: "Card matched to a record" },
-  { key: "verify", label: "AES-256-GCM tag verified" },
-  { key: "done", label: "Record shown, contacts alerted" },
+const stepLabels = (source: Source | null) => [
+  { key: "uid" as const, label: "UID read by the RC522" },
+  {
+    key: "match" as const,
+    label: source === "uid" ? "Card matched by UID" : "NDEF payload read from the card",
+  },
+  { key: "verify" as const, label: "AES-256-GCM tag verified" },
+  { key: "done" as const, label: "Record shown, contacts alerted" },
 ];
 const ORDER = ["uid", "match", "verify", "done"];
 
@@ -61,11 +84,15 @@ function alertMessage(p: PatientProfile, at: string): string {
 
 export function ReaderWorkspace({
   tap,
+  payload,
   canSend,
+  canWrite,
   onSend,
 }: {
   tap: WorkspaceTap | null;
+  payload: PayloadState | null;
   canSend: boolean;
+  canWrite: boolean;
   onSend: (cmd: string) => void;
 }) {
   const scanned = useAppStore((s) => s.scanned);
@@ -84,6 +111,14 @@ export function ReaderWorkspace({
   const [step, setStep] = useState<Step>("idle");
   const [uid, setUid] = useState<string | null>(null);
   const [pending, setPending] = useState<string>("");
+  const [source, setSource] = useState<Source | null>(null);
+  const [why, setWhy] = useState<string>("");
+  const [writePick, setWritePick] = useState("");
+  const [writeMsg, setWriteMsg] = useState<{ tone: "info" | "ok" | "bad"; text: string } | null>(null);
+  const [writeBusy, setWriteBusy] = useState(false);
+  const payloadRef = useRef(payload);
+  payloadRef.current = payload;
+  const lastBytes = useRef<Uint8Array | null>(null);
   const alertId = useRef(1);
   const lastSeq = useRef(0);
   const logsRef = useRef(logs);
@@ -99,35 +134,17 @@ export function ReaderWorkspace({
   const resolve = (u: string): PatientProfile | null =>
     byId(links[u]) ?? byId(DEMO_CARD_LINKS[u]);
 
-  /** Same path as the app: encrypt the record, then decrypt and verify it. */
-  const open = async (u: string, p: PatientProfile, t: WorkspaceTap | null, tamper = false) => {
-    setUid(u);
-    setStep("match");
-    await sleep(350);
-    setStep("verify");
-    const withLog: PatientProfile = { ...p, treatmentLog: logsRef.current[u] ?? p.treatmentLog };
-    let bytes: Uint8Array;
-    try {
-      bytes = await encryptProfile(withLog);
-    } catch {
-      setStep("failed");
-      return;
-    }
-    if (tamper) bytes[20] ^= 0x01;
-    const res = await decryptProfile(bytes);
-    await sleep(350);
-    if (!res.profile || res.tampered) {
-      setScanned(null);
-      setStep("failed");
-      return;
-    }
+  /** Show a verified record and prepare the contact alerts. */
+  const show = (u: string, res: DecryptResult, t: WorkspaceTap | null) => {
+    const p = res.profile;
+    if (!p) return;
     setScanned(res);
     setTab("record");
     setStep("done");
-
-    if (t) {
-      const at = t.time;
-      const found: ContactAlert[] = p.emergencyContacts.map((c) => ({
+    if (!t) return;
+    const at = t.time;
+    addAlerts(
+      p.emergencyContacts.map((c) => ({
         id: alertId.current++,
         time: at,
         uid: u,
@@ -138,45 +155,147 @@ export function ReaderWorkspace({
         phone: c.phone,
         message: alertMessage(p, at),
         simulated: t.sim,
-      }));
-      addAlerts(found);
-      // Light the 74138 for this blood group when the firmware did not know the card.
-      if (!t.known && canSend) {
-        const n = BLOOD_LABELS.indexOf(p.bloodType as (typeof BLOOD_LABELS)[number]);
-        if (n >= 0) onSend(`CODE ${n}`);
-      }
+      })),
+    );
+    // Light the 74138 for this blood group when the firmware did not know the card.
+    if (!t.known && canSend) {
+      const n = BLOOD_LABELS.indexOf(p.bloodType as (typeof BLOOD_LABELS)[number]);
+      if (n >= 0) onSend(`CODE ${n}`);
     }
   };
 
-  // React to each new tap.
+  /** Fallback path: look the UID up, then run the record through the same encrypt and verify steps. */
+  const openFromUid = async (u: string, p: PatientProfile, t: WorkspaceTap | null) => {
+    setSource("uid");
+    setStep("match");
+    await sleep(300);
+    setStep("verify");
+    const withLog: PatientProfile = { ...p, treatmentLog: logsRef.current[u] ?? p.treatmentLog };
+    let bytes: Uint8Array;
+    try {
+      bytes = await encryptProfile(withLog);
+    } catch {
+      setStep("failed");
+      return;
+    }
+    lastBytes.current = bytes.slice();
+    const res = await decryptProfile(bytes);
+    await sleep(300);
+    if (!res.profile || res.tampered) {
+      setScanned(null);
+      setStep("failed");
+      return;
+    }
+    show(u, res, t);
+  };
+
+  /** Main path: decrypt the payload the board read off the card. */
+  const openFromCard = async (u: string, b64: string, t: WorkspaceTap) => {
+    setSource("card");
+    setStep("match");
+    await sleep(300);
+    setStep("verify");
+    let bytes: Uint8Array;
+    try {
+      bytes = fromB64(b64);
+    } catch {
+      setScanned(null);
+      setStep("failed");
+      return;
+    }
+    lastBytes.current = bytes.slice();
+    let res: DecryptResult;
+    try {
+      res = await decryptProfile(bytes);
+    } catch {
+      setStep("failed");
+      return;
+    }
+    await sleep(300);
+    if (!res.profile || res.tampered) {
+      setScanned(null);
+      setStep("failed");
+      return;
+    }
+    show(u, res, t);
+  };
+
+  // React to each new tap: prefer the card's own payload, fall back to the UID table.
   useEffect(() => {
     if (!tap || tap.seq === lastSeq.current) return;
     lastSeq.current = tap.seq;
     setUid(tap.uid);
     setTab("record");
     setScanned(null);
+    setSource(null);
+    setWhy("");
     setStep("uid");
-    const p = resolve(tap.uid);
     const run = async () => {
-      await sleep(350);
+      let waited = 0;
+      for (;;) {
+        const pl = payloadRef.current;
+        if (pl && pl.seq === tap.seq && pl.status !== "pending") break;
+        if (waited >= 2500) break;
+        await sleep(100);
+        waited += 100;
+      }
+      const pl = payloadRef.current;
+      if (pl && pl.seq === tap.seq && pl.status === "done" && pl.b64) {
+        await openFromCard(tap.uid, pl.b64, tap);
+        return;
+      }
+      setWhy(FALLBACK_WHY[pl && pl.seq === tap.seq ? (pl.error ?? "timeout") : "timeout"] ?? FALLBACK_WHY.timeout);
+      const p = resolve(tap.uid);
       if (!p) {
         setScanned(null);
+        setSource("uid");
         setStep("nomatch");
         return;
       }
-      await open(tap.uid, p, tap);
+      await openFromUid(tap.uid, p, tap);
     };
     void run();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tap]);
 
+  const tamperTest = async () => {
+    const b = lastBytes.current;
+    if (!b) return;
+    const copy = b.slice();
+    copy[20] ^= 0x01;
+    const res = await decryptProfile(copy);
+    if (!res.profile || res.tampered) {
+      setScanned(null);
+      setStep("failed");
+    }
+  };
+
+  const writeCard = async () => {
+    const p = byId(writePick);
+    if (!p) return;
+    setWriteBusy(true);
+    setWriteMsg({ tone: "info", text: "Hold a blank or NTAG215 card on the reader." });
+    try {
+      const bytes = await encryptProfile(p);
+      const r = await writeToTag(bytes);
+      setWriteMsg(
+        r.ok
+          ? { tone: "ok", text: `Wrote ${p.name} to the card. Tap it to read it back.` }
+          : { tone: "bad", text: r.error ? tagWriteErrorMessage(r.error) : "Write failed." },
+      );
+    } catch {
+      setWriteMsg({ tone: "bad", text: tagWriteErrorMessage("crypto") });
+    }
+    setWriteBusy(false);
+  };
+
   // Keep log entries added in the app screens, per card.
   useEffect(() => {
     const prof = scanned?.profile;
-    if (!prof || !uid) return;
+    if (!prof || !uid || source !== "uid") return;
     const stored = logsRef.current[uid];
     if (!stored || stored.length !== prof.treatmentLog.length) setLog(uid, prof.treatmentLog);
-  }, [scanned, uid, setLog]);
+  }, [scanned, uid, source, setLog]);
 
   const profile = scanned?.profile ?? null;
 
@@ -221,7 +340,7 @@ export function ReaderWorkspace({
                   const p = byId(pending);
                   if (!p) return;
                   link(uid, p.patientId);
-                  void open(uid, p, tap);
+                  void openFromUid(uid, p, tap);
                 }}
               >
                 Link card and open
@@ -285,7 +404,7 @@ export function ReaderWorkspace({
         <div className="rounded-[18px] border border-bone/15 p-5 md:p-6">
           <h3 className="label text-bone/60">What happened on this tap</h3>
           <ol className="mt-4 grid gap-2.5">
-            {STEPS.map((s) => {
+            {stepLabels(source).map((s) => {
               const cur = ORDER.indexOf(step);
               const idx = ORDER.indexOf(s.key);
               const done = step === "done" || (cur >= 0 && idx < cur) || (cur === idx && s.key === "done");
@@ -312,18 +431,28 @@ export function ReaderWorkspace({
             })}
           </ol>
           <p className="mt-5 border-t border-bone/15 pt-4 font-serif text-sm leading-relaxed text-bone/65">
-            The RC522 reads the card&apos;s UID. This page matches the UID to a demo record, then runs the
-            same AES-256-GCM encrypt, decrypt and verify path as the app before showing it. The sketch does
-            not read the full encrypted NDEF payload off the card.
+            {source === "card" ? (
+              <>
+                Source: the encrypted NDEF payload on the card. The Uno read it from the NTAG215 and this page
+                decrypted it in your browser. No UID table was used.
+              </>
+            ) : source === "uid" ? (
+              <>
+                Source: UID lookup. {why} The record was matched by the card&apos;s UID and then run through the same
+                AES-256-GCM encrypt and verify steps.
+              </>
+            ) : (
+              <>
+                An NTAG215 card with a Patient-Tap record is read in full and decrypted here. Any other card
+                (for example MIFARE Classic) falls back to a UID lookup that you can link below.
+              </>
+            )}
           </p>
           <div className="mt-4 flex flex-wrap gap-3">
             <button
               type="button"
-              disabled={!uid || !resolve(uid)}
-              onClick={() => {
-                const p = uid ? resolve(uid) : null;
-                if (uid && p) void open(uid, p, null, true);
-              }}
+              disabled={!lastBytes.current || step === "idle"}
+              onClick={() => void tamperTest()}
               className="label min-h-[44px] rounded-btn border border-bone/30 px-4 text-bone transition-colors hover:border-bone disabled:cursor-not-allowed disabled:opacity-35"
             >
               Tamper test: flip one bit
@@ -389,6 +518,52 @@ export function ReaderWorkspace({
                 </li>
               ))}
             </ul>
+          )}
+        </div>
+
+        <div className="rounded-[18px] border border-bone/15 p-5 md:p-6">
+          <h3 className="label flex items-center gap-2 text-bone/60">
+            <Nfc className="h-4 w-4" /> Write a card
+          </h3>
+          <p className="mt-3 font-serif text-sm text-bone/65">
+            Puts a demo patient&apos;s encrypted record on an NTAG215 card through the RC522, the same record the
+            app writes with a phone. Adding a treatment entry in the phone frame re-writes the card the same way.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <select
+              value={writePick}
+              onChange={(e) => setWritePick(e.target.value)}
+              aria-label="Patient to write"
+              className="min-h-[44px] rounded-btn border border-bone/30 bg-canvas px-3 font-mono text-sm text-bone"
+            >
+              <option value="">Choose a patient</option>
+              {patients.map((p) => (
+                <option key={p.patientId} value={p.patientId}>
+                  {p.name} · {p.patientId} · {p.bloodType}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!writePick || writeBusy || !canWrite}
+              onClick={() => void writeCard()}
+              className="label min-h-[44px] rounded-btn border border-bone/30 px-4 text-bone transition-colors hover:border-bone disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              {writeBusy ? "Waiting for card..." : "Write to card"}
+            </button>
+          </div>
+          {!canWrite && (
+            <p className="mt-3 font-serif text-sm text-bone/50">Connect the board or switch on the demo first.</p>
+          )}
+          {writeMsg && (
+            <p
+              role="status"
+              className={`mt-3 font-mono text-sm ${
+                writeMsg.tone === "bad" ? "text-scarlet" : writeMsg.tone === "ok" ? "text-bone" : "text-lemon"
+              }`}
+            >
+              {writeMsg.text}
+            </p>
           )}
         </div>
 

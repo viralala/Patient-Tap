@@ -13,6 +13,7 @@ export {
 
 export {
   writeToTag,
+  setTagWriter,
   readFromTag,
   nfcMode,
   estimateEncodedBytes,
@@ -21,4 +22,5 @@ export {
   type NfcMode,
   type TagWriteError,
   type TagWriteResult,
+  type TagWriter,
 } from "./nfc";

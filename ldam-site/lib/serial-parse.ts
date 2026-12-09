@@ -12,9 +12,21 @@ export type TapInfo = {
   code: number | null;
 };
 
+/** Why the board could not hand over a card payload. */
+export type PayloadError = "type" | "nondef" | "norec" | "read";
+/** Why a card write failed on the board. */
+export type WriteError = "type" | "full" | "write" | "verify";
+
 export type ParsedLine =
   | { kind: "ready"; ready: ReadyInfo }
   | { kind: "tap"; tap: TapInfo }
+  | { kind: "payload-start"; len: number }
+  | { kind: "payload-data"; chunk: string }
+  | { kind: "payload-end" }
+  | { kind: "payload-err"; error: PayloadError }
+  | { kind: "write-ack"; step: "len" | "chunk" | "armed" | "cancel" }
+  | { kind: "wrote"; ok: true; bytes: number }
+  | { kind: "wrote"; ok: false; error: WriteError }
   | { kind: "pong" }
   | { kind: "ack"; code: number }
   | { kind: "error"; text: string }
@@ -64,6 +76,21 @@ export function parseLine(line: string): ParsedLine {
   if (ready) return { kind: "ready", ready };
   const tap = parseTap(t);
   if (tap) return { kind: "tap", tap };
+  const ps = /^PAYLOAD len=(\d{1,4})$/.exec(t);
+  if (ps) return { kind: "payload-start", len: Number(ps[1]) };
+  const pd = /^DATA ([A-Za-z0-9+/=]{1,64})$/.exec(t);
+  if (pd) return { kind: "payload-data", chunk: pd[1] };
+  if (t === "PAYLOAD end") return { kind: "payload-end" };
+  const pe = /^PAYLOAD err=(type|nondef|norec|read)$/.exec(t);
+  if (pe) return { kind: "payload-err", error: pe[1] as PayloadError };
+  if (/^OK write len=\d+$/.test(t)) return { kind: "write-ack", step: "len" };
+  if (t === "OK d") return { kind: "write-ack", step: "chunk" };
+  if (t === "OK armed") return { kind: "write-ack", step: "armed" };
+  if (t === "OK cancel") return { kind: "write-ack", step: "cancel" };
+  const wo = /^WROTE ok bytes=(\d+)$/.exec(t);
+  if (wo) return { kind: "wrote", ok: true, bytes: Number(wo[1]) };
+  const we = /^WROTE err=(type|full|write|verify)$/.exec(t);
+  if (we) return { kind: "wrote", ok: false, error: we[1] as WriteError };
   if (t === "PONG") return { kind: "pong" };
   const ack = /^OK code=([0-7])$/.exec(t);
   if (ack) return { kind: "ack", code: Number(ack[1]) };
@@ -80,4 +107,35 @@ export function splitLines(buffer: string, chunk: string): { lines: string[]; re
   const rest = all.pop() ?? "";
   const lines = all.map((l) => l.replace(/\r$/, "")).filter((l) => l.length > 0);
   return { lines, rest };
+}
+
+/** Collects the DATA lines of one PAYLOAD block. */
+export class PayloadAssembler {
+  private expected = -1;
+  private text = "";
+
+  /** Feed a parsed line. Returns the finished Base64 text, an error, or null while still receiving. */
+  feed(p: ParsedLine): { b64: string } | { error: PayloadError | "short" } | null {
+    if (p.kind === "payload-start") {
+      this.expected = p.len;
+      this.text = "";
+      return null;
+    }
+    if (p.kind === "payload-data" && this.expected >= 0) {
+      this.text += p.chunk;
+      return null;
+    }
+    if (p.kind === "payload-err") {
+      this.expected = -1;
+      return { error: p.error };
+    }
+    if (p.kind === "payload-end" && this.expected >= 0) {
+      const ok = this.text.length === this.expected;
+      const b64 = this.text;
+      this.expected = -1;
+      this.text = "";
+      return ok ? { b64 } : { error: "short" };
+    }
+    return null;
+  }
 }

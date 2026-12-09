@@ -335,9 +335,17 @@ h     = 3 B    for a payload up to 255 B, else 6 B`}</Formula>
                 />
                 <Formula>{`READY mux=ok nfc=ok
 TAP uid=DEADBEEF known=1 blood=O- code=0
-TAP uid=... known=0`}</Formula>
+PAYLOAD len=380
+DATA <up to 48 Base64 characters>
+PAYLOAD end`}</Formula>
                 <P>
-                  Serial runs at 115200 baud. One line at boot, then one line per tap.
+                  Serial runs at 115200 baud. One line at boot, then a TAP line per tap. On an
+                  NTAG215 the board then reads the NDEF record of type{" "}
+                  <C>application/x-patient-tap</C> and streams its Base64 payload. The board does
+                  not decrypt it. The browser decodes the Base64 and verifies the GCM tag with
+                  Web Crypto, the same path as the app. Other cards, such as MIFARE Classic, send{" "}
+                  <C>PAYLOAD err=type</C> and only the UID can be used. The page can also write a
+                  card: <C>WRITE n</C>, <C>D chunk</C> lines, then <C>WRITE arm</C>.
                 </P>
                 <figure className="max-w-3xl">
                   <div className="overflow-hidden rounded-[10px] border border-bone/15 bg-bone">
@@ -355,7 +363,8 @@ TAP uid=... known=0`}</Formula>
                   </figcaption>
                 </figure>
                 <Note label="Hardware results" tone="warn">
-                  No hardware benchmark numbers have been recorded yet. This page makes no claim
+                  The reader logic was checked on a computer against a simulated NTAG215 memory, not
+                  yet on a physical card. No hardware benchmark numbers have been recorded yet. This page makes no claim
                   about read range, read time or error rate for the reader.
                 </Note>
               </Sec>
