@@ -1,0 +1,79 @@
+import type { Metadata } from "next";
+import Image from "next/image";
+import { SiteNav } from "@/components/redesign/site-nav";
+import { SiteFooter } from "@/components/redesign/footer";
+import { PageHeader } from "@/components/site/page-header";
+import { HardwareConsole } from "@/components/hardware/hardware-console";
+
+export const metadata: Metadata = {
+  title: "Live from the board",
+  description:
+    "Connect an Arduino Uno running the Patient-Tap reader to this page over Web Serial. Watch RC522 taps, the 74138 decoder and the self-tests live.",
+};
+
+const STEPS = [
+  "Open firmware/patient_tap_reader/patient_tap_reader.ino in the Arduino IDE and install the MFRC522 library.",
+  "Wire the board as in the diagram below. The RC522 runs on 3.3V only.",
+  "Upload the sketch to the Uno, then close the Serial Monitor.",
+  "Plug the Uno into this computer by USB and press Connect.",
+  "Pick the Arduino port in the browser list. Use Chrome or Edge on a desktop.",
+];
+
+export default function HardwarePage() {
+  return (
+    <>
+      <SiteNav />
+      <main id="main" className="w-full max-w-full overflow-x-clip bg-canvas text-bone">
+        <div className="shell pb-24 pt-32 md:pt-40">
+          <PageHeader label="Hardware / Web Serial" title={<>Live from the board</>}>
+            <p>
+              The Uno prints one line for each tap. This page reads those lines in your browser, lights the decoder
+              and lets you send commands back. Nothing is uploaded.
+            </p>
+          </PageHeader>
+
+          <div className="mt-14">
+            <HardwareConsole />
+          </div>
+
+          <section className="mt-20 grid gap-10 lg:grid-cols-[1fr_1.2fr]" aria-labelledby="how-to-connect">
+            <div>
+              <p className="label text-bone/50">How to connect</p>
+              <h2 id="how-to-connect" className="display mt-4 text-[clamp(2rem,5vw,3.5rem)]">
+                Five steps
+              </h2>
+              <ol className="mt-6 grid gap-4">
+                {STEPS.map((s, i) => (
+                  <li key={s} className="grid grid-cols-[2.5rem_1fr] gap-3 font-serif text-lg leading-snug text-bone/75">
+                    <span className="label tnum pt-1 text-bone/50">{String(i + 1).padStart(2, "0")}</span>
+                    <span>{s}</span>
+                  </li>
+                ))}
+              </ol>
+              <p className="label mt-8 text-bone/50">Commands</p>
+              <p className="mt-2 font-mono text-sm leading-7 text-bone/70">
+                PING, BEEP, BEEP2, CODE 0 to 7, STATUS. One per line, 115200 baud.
+              </p>
+            </div>
+            <figure>
+              <div className="overflow-hidden rounded-[18px] border border-bone/15 bg-bone">
+                <Image
+                  src="/docs/wiring.png"
+                  alt="Wiring diagram: RC522 on SPI, 74138 decoder on D2 to D4, 74153 mux on D5, D7 and D8, buzzer on D6"
+                  width={2000}
+                  height={2010}
+                  className="h-auto w-full"
+                />
+              </div>
+              <figcaption className="label mt-3 text-bone/50">
+                Wiring: RC522 SDA D10, SCK D13, MOSI D11, MISO D12, RST D9. 74138 A, B, C on D2, D3, D4. 74153 S0 D7,
+                S1 D8, 1Y D5. Buzzer D6.
+              </figcaption>
+            </figure>
+          </section>
+        </div>
+      </main>
+      <SiteFooter />
+    </>
+  );
+}
