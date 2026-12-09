@@ -1,10 +1,13 @@
 export const SECTIONS = [
+  { id: "related", title: "Related work" },
   { id: "card", title: "What the card holds" },
   { id: "payload", title: "How a payload is built" },
   { id: "capacity", title: "Capacity" },
   { id: "keys", title: "Key management" },
+  { id: "threats", title: "Threats and privacy" },
   { id: "evaluation", title: "Evaluation" },
   { id: "hardware", title: "The LDAM hardware" },
+  { id: "limits", title: "Limitations" },
   { id: "future", title: "Future scope" },
   { id: "references", title: "References" },
 ] as const;

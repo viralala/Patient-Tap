@@ -52,6 +52,43 @@ export default function ResearchPage() {
             <IndexNav />
 
             <div className="min-w-0">
+              <Sec {...sec("related")}>
+                <P>
+                  Lock-screen Medical ID is the most widely used form of emergency information
+                  [1]. Its data stays on the patient&apos;s phone, which is both its strength and
+                  its limit. NFC tags have mostly been studied inside hospitals. Jung et al. ran
+                  an emergency-department simulation with 25 physicians: fetching lab results at
+                  the bedside took a mean 25.2 s on the NFC mobile system against 61.5 s on a PC,
+                  and the system scored 71.9 on the System Usability Scale [2]. Roushdy et al.
+                  describe a small NFC chip in a dental prosthesis that a phone can read in
+                  emergencies [3]. Hildebrand et al. list health cards, RFID and NFC tags among
+                  the technologies that need shared security standards [4]. In the sources the
+                  authors found, none evaluates an encrypted on-tag profile read by an arbitrary
+                  responder without a network.
+                </P>
+                <P>
+                  Short range is not a security property. An early NFC analysis reports that the
+                  standard&apos;s protections leave several attacks open, including eavesdropping
+                  from beyond the nominal range [5]. Researchers also read the static identifier
+                  of an NFC ring and cloned it onto an emulator [6]. A tag has to protect its own
+                  contents. AES-GCM was analysed in [7], is specified in NIST SP 800-38D [8] and
+                  fits the interface of RFC 5116 [9]. Its integrity depends on a fresh nonce for
+                  every encryption under one key: nonce reuse breaks authentication [10], and
+                  practical forgeries against deployments that repeated nonces were shown in [11].
+                </P>
+                <Table
+                  caption="Table I. Emergency-information carriers (authors' assessment, not measurements)."
+                  head={["Carrier", "Works offline", "Needs patient's phone", "Tamper detection"]}
+                  minWidth="38rem"
+                  rows={[
+                    ["Lock-screen Medical ID [1]", "Yes", "Yes", "Device protection only"],
+                    ["NFC card pointing to a cloud record", "No", "No", "On the server"],
+                    ["NFC tag, plaintext NDEF", "Yes", "No", "None unless the tag is locked"],
+                    ["Patient-Tap (encrypted tag)", "Yes", "No", "GCM tag; forgeable with the shared key"],
+                  ]}
+                />
+              </Sec>
+
               {/* 1 */}
               <Sec {...sec("card")}>
                 <P>
@@ -62,7 +99,7 @@ export default function ResearchPage() {
                   schema version <C>v</C>, currently 2, so later formats can be told apart.
                 </P>
                 <Table
-                  caption="Table I. Fields in the compact tag projection."
+                  caption="Table II. Fields in the compact tag projection."
                   head={["Key", "Content", "Included when"]}
                   rows={[
                     [<C key="v">v</C>, "Schema version (2)", "Always"],
@@ -79,7 +116,7 @@ export default function ResearchPage() {
               {/* 2 */}
               <Sec {...sec("payload")}>
                 <P>
-                  The UTF-8 JSON string P is encrypted with AES-256-GCM [1] under key K and a
+                  The UTF-8 JSON string P is encrypted with AES-256-GCM [8] under key K and a
                   fresh 96-bit nonce drawn from the platform&apos;s secure random number
                   generator. No associated data is used. The result is packed as nonce, then
                   ciphertext, then the 16-byte tag, so the binary size is |B| = |P| + 28 bytes.
@@ -90,7 +127,7 @@ export default function ResearchPage() {
                 <WireLayout />
                 <P>
                   B is then Base64-encoded, which grows it by 4/3, and stored as the payload of
-                  one NDEF media record with MIME type <C>application/x-patient-tap</C> [6].
+                  one NDEF media record with MIME type <C>application/x-patient-tap</C> [12]. The payload is Base64 as in RFC 4648 [13].
                 </P>
                 <P>
                   On read, the app looks for a record with that MIME type first, so it can
@@ -104,7 +141,7 @@ export default function ResearchPage() {
               {/* 3 */}
               <Sec {...sec("capacity")}>
                 <P>
-                  The target tag is the NXP NTAG215 with 504 bytes of user memory [7]. Its
+                  The target tag is the NXP NTAG215 with 504 bytes of user memory [14]. Its
                   capability container declares a 496-byte NDEF area and the TLV wrapper takes
                   4 of those, so the largest NDEF message it can hold is 492 bytes.
                 </P>
@@ -118,7 +155,7 @@ h     = 3 B    for a payload up to 255 B, else 6 B`}</Formula>
                   larger than what the physical tag reports.
                 </P>
                 <Table
-                  caption="Table II. Measured payload sizes for the demo profile."
+                  caption="Table III. Measured payload sizes for the demo profile."
                   head={["Stage", "All fields", "Basic + allergies"]}
                   rows={[
                     ["JSON plaintext |P|", "257 B", "85 B"],
@@ -156,7 +193,7 @@ h     = 3 B    for a payload up to 255 B, else 6 B`}</Formula>
                 </P>
                 <P>
                   A deployable design needs keys in hardware-backed storage such as the Android
-                  Keystore [8], per-patient or per-card keys instead of one global key, and a
+                  Keystore [15], per-patient or per-card keys instead of one global key, and a
                   way for authorised responders to get those keys.
                 </P>
                 <P>
@@ -170,16 +207,53 @@ h     = 3 B    for a payload up to 255 B, else 6 B`}</Formula>
                   <strong className="text-bone">Nonces.</strong> Nonces are 96 bits, random,
                   and new for every write. Since all tags share one key, the chance of reuse
                   grows with total writes across all users. Random 96-bit nonces stay within
-                  NIST&apos;s bound of 2^32 invocations per key [1], but a per-card key would
+                  NIST&apos;s bound of 2^32 invocations per key [8], but a per-card key would
                   remove the shared exposure. Reusing a nonce under GCM leaks the authentication
-                  subkey and allows forgeries [9].
+                  subkey and allows forgeries [10], [11].
                 </P>
                 <P>
                   <strong className="text-bone">Local PIN.</strong> The app lock stores
                   SHA-256(salt : PIN) with a random 128-bit salt and never stores the PIN. The
                   salt defeats precomputed tables. But one fast hash over a 4 to 6 digit PIN can
                   still be brute-forced offline in well under a second. Production needs a
-                  memory-hard function such as Argon2id [10], [11] with attempt limits.
+                  memory-hard function such as Argon2id [16], [17], [18] with attempt limits. NIST already requires authentication verifiers to cap failed attempts [19].
+                </P>
+              </Sec>
+
+              <Sec {...sec("threats")}>
+                <P>
+                  Authenticated encryption detects modified bytes. It does not stop someone
+                  copying an intact tag, as the ring example showed for a similar chip [6]. A tag
+                  identifier is not proof of patient identity.
+                </P>
+                <Table
+                  caption="Table IV. Threats, effect of AES-GCM and residual risk."
+                  head={["Threat", "Effect of AES-GCM", "Residual risk in the prototype", "Planned fix"]}
+                  minWidth="44rem"
+                  rows={[
+                    ["Bytes edited on a tag", "Detected as a tag mismatch", "Attacker with the app key can re-encrypt a forgery", "Per-card keys"],
+                    ["Intact tag copied", "Not prevented", "The copy verifies as genuine", "Tag replacement and revocation"],
+                    ["Read by a generic NFC app", "Only ciphertext is visible", "Length and MIME type are visible", "Accepted"],
+                    ["Key extracted from the APK", "None", "Every tag readable and forgeable", "Keystore, per-card keys"],
+                    ["PIN guessed offline", "Not applicable", "Falls in under a second", "Argon2id, attempt limits"],
+                    ["Out-of-date profile", "Not applicable", "Old allergy list shown as current", "Show last-updated date"],
+                  ]}
+                />
+                <P>
+                  Cloud security, local access control, encryption, authentication,
+                  authorisation and key management are separate layers. A weakness in one is not
+                  covered by the others. The optional Supabase backend can apply Row Level
+                  Security [20], but only when its policies are correct and tested.
+                </P>
+                <P>
+                  <strong className="text-bone">Privacy and clinical safety.</strong> Only
+                  information needed in an emergency should go on the tag. Under India&apos;s
+                  Digital Personal Data Protection Act, 2023 [21], a profile on a tag is digital
+                  personal data, so a real deployment would have to be assessed against its
+                  notice and consent duties. The app should show the profile&apos;s last-updated
+                  date, because medical data goes out of date. Patient-Tap is an
+                  information-access aid. It does not diagnose, prescribe or replace professional
+                  judgment.
                 </P>
               </Sec>
 
@@ -187,12 +261,12 @@ h     = 3 B    for a payload up to 255 B, else 6 B`}</Formula>
               <Sec {...sec("evaluation")}>
                 <P>
                   The security- and safety-critical logic is covered by 20 unit tests in the
-                  project repository [2]. All 20 pass on Flutter 3.44.5 and Dart 3.12.2. The
+                  project repository [24]. All 20 pass on Flutter 3.44.5 and Dart 3.12.2. The
                   tests run the production code directly. The crypto primitives come from the{" "}
                   <C>cryptography</C> Dart package.
                 </P>
                 <Table
-                  caption="Table III. Unit-test results, 20 of 20 passing."
+                  caption="Table V. Unit-test results, 20 of 20 passing."
                   head={["Area (tests)", "Property verified"]}
                   minWidth="36rem"
                   rows={[
@@ -211,10 +285,21 @@ h     = 3 B    for a payload up to 255 B, else 6 B`}</Formula>
                   ]}
                 />
                 <Note label="Device testing: pending" tone="warn">
-                  The paper still has TODOs here. The end-to-end write, scan and display path
-                  has no recorded devices, tag types, cycle counts, success rate or tap-to-display
-                  time yet. We show no numbers for it until those runs are done.
+                  The paper has not yet measured the write, scan and display path on real
+                  hardware, so it gives no success rate or latency. The planned protocol is in
+                  Table VI. Results will replace it.
                 </Note>
+                <Table
+                  caption="Table VI. Planned device-test protocol."
+                  head={["Factor", "Planned setting"]}
+                  rows={[
+                    ["Phones", "At least three Android models; model and Android version recorded"],
+                    ["Tags", "NTAG213, NTAG215 and NTAG216, in card and wristband form"],
+                    ["Cycles", "20 write-and-read cycles per phone and tag pair, in airplane mode"],
+                    ["Metrics", "Success rate; median and 95th-percentile time from tap to display"],
+                    ["Tamper check", "Alter bytes on a written tag with a generic NFC app and confirm the responder screen rejects it"],
+                  ]}
+                />
               </Sec>
 
               {/* 6 */}
@@ -228,7 +313,7 @@ h     = 3 B    for a payload up to 255 B, else 6 B`}</Formula>
                   Web Serial.
                 </P>
                 <Table
-                  caption="Table IV. Pin map. The RC522 runs on 3.3 V only."
+                  caption="Table VIII. Pin map. The RC522 runs on 3.3 V only."
                   head={["Part", "Arduino Uno pins"]}
                   rows={[
                     ["RC522 reader", "SDA D10, SCK D13, MOSI D11, MISO D12, RST D9, 3.3 V"],
@@ -243,7 +328,7 @@ h     = 3 B    for a payload up to 255 B, else 6 B`}</Formula>
                   S0 XOR S1, which the boot self-test checks.
                 </P>
                 <Table
-                  caption="Table V. Blood-group codes on the 74138."
+                  caption="Table IX. Blood-group codes on the 74138."
                   head={["Group", "O-", "O+", "B-", "B+", "A-", "A+", "AB-", "AB+"]}
                   minWidth="30rem"
                   rows={[["Code", "0", "1", "2", "3", "4", "5", "6", "7"]]}
@@ -266,7 +351,7 @@ TAP uid=... known=0`}</Formula>
                     />
                   </div>
                   <figcaption className="label mt-3 text-bone/50">
-                    Figure 2. Wiring for the RC522, Uno, 74138, 74153 and buzzer.
+                    Figure 5. Wiring for the RC522, Uno, 74138, 74153 and buzzer.
                   </figcaption>
                 </figure>
                 <Note label="Hardware results" tone="warn">
@@ -275,12 +360,44 @@ TAP uid=... known=0`}</Formula>
                 </Note>
               </Sec>
 
+              <Sec {...sec("limits")}>
+                <P>
+                  One deliberate tap can expose selected emergency information without a remote
+                  server. That may help when the patient cannot speak or the signal is poor.
+                  Several limits remain. NFC hardware and tag-writing support differ across
+                  devices. Tag capacity caps what can be stored: on an NTAG215 the usable JSON is
+                  317 B. A tag may hold old information. Encryption needs a defensible
+                  key-management and responder-authorisation model, because a no-sign-in workflow
+                  is not secure merely since the data is encrypted. Usability, accessibility,
+                  privacy and clinical-safety testing are all still required.
+                </P>
+                <P>
+                  Drug-conflict checking needs a maintained drug knowledge source and is no
+                  substitute for a pharmacist or clinician. A systematic review of 23 studies
+                  found average override rates of alerts between 46.2% and 96.2% [25], so a
+                  checker that warns too often will be ignored. OCR output should be reviewed by
+                  the user, because a recognition error can change a medically important detail.
+                </P>
+              </Sec>
+
               {/* 7 */}
               <Sec {...sec("future")}>
                 <P>
-                  Replacing the shared responder key is the main open problem. Three options are
-                  under consideration.
+                  Replacing the shared responder key is the main open problem. Table VII
+                  compares the options under consideration. Each gives up something against the
+                  fully offline, anyone-can-read prototype.
                 </P>
+                <Table
+                  caption="Table VII. Options for replacing the shared responder key."
+                  head={["Option", "Offline", "Who can read", "Main cost"]}
+                  minWidth="40rem"
+                  rows={[
+                    ["Per-card key printed as a QR code on the card", "Yes", "Anyone holding or photographing the card", "Camera step; card is the credential"],
+                    ["Keys issued to verified responders by a hospital or EMS identity service", "After sync", "Verified responders only", "Provisioning and revocation service"],
+                    ["Split design with an unencrypted critical subset", "Yes", "Anyone for the subset; key holders for the rest", "Blood type and severe allergies are public"],
+                  ]}
+                />
+                <P>The three options in short:</P>
                 <ul className="max-w-2xl list-disc space-y-3 pl-5 font-serif text-[clamp(1.05rem,1.3vw,1.2rem)] leading-relaxed text-bone/75">
                   <li>
                     Per-card keys printed as a QR code on the card, so the physical card is the
@@ -296,6 +413,13 @@ TAP uid=... known=0`}</Formula>
                     needs an authorised key.
                   </li>
                 </ul>
+                <P>
+                  Other work includes hospital and clinic partnerships, verified responder
+                  identities, bulk provisioning of cards, encrypted cloud backup, audit logs,
+                  wider device support and tag revocation. These are proposed extensions, not
+                  finished functionality. A pilot would need ethical and institutional approval
+                  and a privacy impact assessment first.
+                </P>
               </Sec>
 
               {/* 8 */}

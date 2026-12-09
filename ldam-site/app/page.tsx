@@ -6,7 +6,6 @@ import { Why } from "@/components/home/why";
 import { Board } from "@/components/home/board";
 import { LiveTeaser } from "@/components/home/live-teaser";
 import { Numbers } from "@/components/home/numbers";
-import { PaperBlock } from "@/components/home/paper";
 import { BuiltWith } from "@/components/home/built-with";
 import { NextUp } from "@/components/home/next-up";
 
@@ -21,7 +20,6 @@ export default function Home() {
         <Board />
         <LiveTeaser />
         <Numbers />
-        <PaperBlock />
         <BuiltWith />
         <NextUp />
       </main>
