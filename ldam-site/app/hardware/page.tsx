@@ -4,6 +4,7 @@ import { SiteNav } from "@/components/redesign/site-nav";
 import { SiteFooter } from "@/components/redesign/footer";
 import { PageHeader } from "@/components/site/page-header";
 import { HardwareConsole } from "@/components/hardware/hardware-console";
+import { AccessGate } from "@/components/hardware/access-gate";
 
 export const metadata: Metadata = {
   title: "Live from the board",
@@ -33,6 +34,7 @@ export default function HardwarePage() {
       <SiteNav />
       <main id="main" className="w-full max-w-full overflow-x-clip bg-canvas text-bone">
         <div className="shell pb-24 pt-32 md:pt-40">
+          <AccessGate>
           <PageHeader label="Hardware / Web Serial" title={<>Live from the board</>}>
             <p>
               The Uno prints one line for each tap. This page reads those lines in your browser, opens the patient record like the app does, prepares the emergency-contact alerts, lights the decoder
@@ -98,6 +100,7 @@ export default function HardwarePage() {
               </figcaption>
             </figure>
           </section>
+          </AccessGate>
         </div>
       </main>
       <SiteFooter />
